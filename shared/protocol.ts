@@ -224,7 +224,7 @@ export interface AiActionMessage {
   moveX: number; // [-1, 1]
   moveZ: number; // [-1, 1]
   sprint?: boolean; // 与 action 独立，可边冲刺边射门/传球/铲球（同人类 Shift+动作）
-  charging?: boolean; // 按住蓄力状态（与人类按住 Space 蓄力 0.75s 满力量完全同规则）
+  charging?: boolean; // 按住蓄力状态（与人类按住 Space 完全同规则；满力时长见 ai_joined.rules.shooting.fullChargeSec）
   action?: ActionKind;
   charge?: number; // [0, 1]，射门上限受服务端真实蓄力时长约束（防 0ms 瞬发满力外挂）
   targetX?: number; // 已弃用：为防瞬狙外挂，服务端忽略此字段，统一按球员真实朝向出球
@@ -439,6 +439,42 @@ export type ClientMessage =
   | AiActionMessage;
 
 /** 服务端 -> 客户端消息 */
+/** Agent 接入成功时随 ai_joined / join_match 下发的人机同权规则摘要（数值来自 GAME_CONFIG，不手抄） */
+export interface FairRulesSummary {
+  physicsHz: number;
+  perceptionHz: number;
+  maxInputHz: number;
+  minInputIntervalMs: number;
+  field: { length: number; width: number; goalWidth: number; goalHeight: number };
+  /** 人类与 Agent 可操控的槽位号；门将槽位固定由内置 AI 控制 */
+  outfieldSlots: { '1v1': number[]; '2v2': number[] };
+  goalkeepers: 'builtin';
+  movement: {
+    baseSpeed: number;
+    sprintSpeedMultiplier: number;
+    sprintDurationSec: number;
+    sprintCooldownSec: number;
+  };
+  tackle: { stealRadius: number; cooldownSec: number; victimStunSec: number };
+  shooting: {
+    passSpeed: number;
+    shotMinSpeed: number;
+    shotMaxSpeed: number;
+    /** 按住 charging 到满力所需秒数 */
+    fullChargeSec: number;
+    /** 未蓄力直接射门时的力度上限 */
+    instantShotChargeCap: number;
+    aim: 'facing';
+  };
+  superShot: {
+    speed: number;
+    meterMax: number;
+    gain: { touch: number; pass: number; tackle: number; passivePerSec: number };
+  };
+  switchCooldownSec: number;
+  ball: { controlRadius: number; maxControlHeight: number; maxCatchSpeed: number; goalkeeperMaxCatchSpeed: number };
+}
+
 export type ServerMessage =
   | { type: 'welcome'; clientId: string; serverTime: number; rooms: RoomSummary[] }
   | { type: 'room_list'; rooms: RoomSummary[] }
@@ -486,6 +522,8 @@ export type ServerMessage =
       slot: number;
       role: PlayerRole;
       tickRateHz: number;
+      /** 人机同权规则摘要；完整协议见 MCP 资源 soccer://feedback-protocol 或 GET /feedback-protocol.md */
+      rules?: FairRulesSummary;
     }
   | AiObservation
   | AiActionFeedback

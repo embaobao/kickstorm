@@ -26,6 +26,7 @@ import {
   captureLastSent,
   createMatchState,
   drainMatchEvents,
+  forceFinishMatch,
   pickSwitchTarget,
   setPlayerController,
   startMatchFlow,
@@ -36,6 +37,7 @@ import {
 } from './match';
 import { buildAiObservation, validateExternalAiAction } from './aiBridge';
 import { RoomTelemetryStore } from './agentTelemetry';
+import { describeFairRules } from './agentProtocol';
 
 export interface ClientSink {
   id: string;
@@ -185,6 +187,13 @@ export type VirtualAgentActionResult =
       observation: AiObservation | null;
     }
   | { ok: false; code: string; message: string; feedback?: AiActionFeedback };
+
+export interface AdminActionResult {
+  ok: boolean;
+  code?: 'ROOM_NOT_FOUND' | 'NO_RUNNING_MATCH' | 'MEMBER_NOT_FOUND';
+  message: string;
+  phase?: string;
+}
 
 const FIXED_DT = 1 / GAME_CONFIG.network.physicsHz;
 const BROADCAST_EVERY = Math.max(
@@ -975,6 +984,70 @@ export class RoomManager {
     }
   }
 
+  /** 超级管理员：强制结束进行中的比赛。比分保留，房间留着给房主重开或管理员解散。 */
+  endRoomMatch(roomId: string, reason: string): AdminActionResult {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, code: 'ROOM_NOT_FOUND', message: `房间 ${roomId} 不存在` };
+    if (room.match.phase === 'lobby' || room.match.phase === 'finished') {
+      return { ok: false, code: 'NO_RUNNING_MATCH', message: '房间没有进行中的比赛' };
+    }
+    forceFinishMatch(room.match, reason);
+    this.broadcastSnapshotToRoom(room);
+    this.broadcastRoomList();
+    return { ok: true, message: '比赛已结束', phase: room.match.phase };
+  }
+
+  /**
+   * 超级管理员：把一名成员移出房间。人类按 clientId 找，外部 Agent 按 clientId 或 playerId 找。
+   * 被移出者收到 room_left 与原因；Agent 槽位交回内置 AI。
+   */
+  kickRoomMember(
+    roomId: string,
+    target: { clientId?: string; playerId?: string },
+    reason: string,
+  ): AdminActionResult {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, code: 'ROOM_NOT_FOUND', message: `房间 ${roomId} 不存在` };
+
+    const { clientId, playerId } = target;
+    const aiEntry = [...room.externalAis.entries()].find(
+      ([cid, ai]) => cid === clientId || ai.playerId === playerId,
+    );
+    if (aiEntry) {
+      const [aiClientId, ai] = aiEntry;
+      this.detachExternalAi(room, ai, `被管理员移出：${reason}`);
+      this.clients.get(aiClientId)?.send({ type: 'room_left', reason });
+      this.broadcastRoomUpdate(room);
+      this.broadcastSnapshotToRoom(room);
+      this.broadcastTelemetryToRoom(room);
+      this.broadcastRoomList();
+      this.updateRoomEmptyMarker(room, Date.now());
+      return { ok: true, message: `已移出 Agent ${ai.name} (${ai.playerId})` };
+    }
+
+    // 人类：优先按 clientId 精确找；只给 playerId 时再按所控槽位找
+    const human =
+      (clientId ? room.humans.get(clientId) : undefined) ??
+      (clientId ? undefined : [...room.humans.values()].find((h) => h.controlledPlayerId === playerId));
+    if (!human) return { ok: false, code: 'MEMBER_NOT_FOUND', message: '房间内没有这个成员' };
+    const humanClientId = human.clientId;
+    this.removeHumanFromRoom(room, humanClientId);
+    this.clients.get(humanClientId)?.send({ type: 'room_left', reason });
+    return { ok: true, message: `已移出玩家 ${human.nickname}` };
+  }
+
+  /** 超级管理员：解散房间。所有成员收到 room_left 与原因，重连令牌随房间一起失效。 */
+  deleteRoom(roomId: string, reason: string): AdminActionResult {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, code: 'ROOM_NOT_FOUND', message: `房间 ${roomId} 不存在` };
+    const memberIds = [...room.humans.keys(), ...room.externalAis.keys()];
+    for (const cid of memberIds) this.clientRoom.delete(cid);
+    for (const cid of memberIds) this.clients.get(cid)?.send({ type: 'room_left', reason });
+    this.rooms.delete(roomId);
+    this.broadcastRoomList();
+    return { ok: true, message: `房间 ${roomId} 已解散，${memberIds.length} 名成员已请离` };
+  }
+
   private createRoomObject(config: RoomConfig): Room {
     const match = createMatchState(config);
     const telemetry = new RoomTelemetryStore();
@@ -1457,6 +1530,7 @@ export class RoomManager {
       slot: res.slot,
       role: res.role,
       tickRateHz: GAME_CONFIG.network.broadcastHz,
+      rules: describeFairRules(),
     });
 
     const firstObs = buildAiObservation(room.match, room.roomId, res.playerId);

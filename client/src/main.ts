@@ -29,6 +29,7 @@ import {
 } from './agentPanel';
 import { hydrateIcons } from './icons';
 import { VoiceCommandEngine, type ParsedVoiceCommand } from './voice';
+import { AdminPanel } from './adminPanel';
 
 type LobbyTab = 'home' | 'rooms' | 'agent' | 'guide';
 type RoleChoice = 'human' | 'delegate' | 'spectator';
@@ -247,6 +248,14 @@ function bootstrap(): void {
     window.setTimeout(() => el.remove(), 2600);
   };
 
+  // 超级管理员栏：令牌只存本标签页会话；network 在下方创建，这里只在令牌验证通过后才回调它
+  const adminPanel = new AdminPanel(byId<HTMLDivElement>('admin-bar'), {
+    httpBase: () => deriveEndpoints(activeWsUrl).httpBase,
+    onNotify: showToast,
+    onRequestRooms: () => network.requestRoomList(),
+    currentRoomId: () => currentRoomId,
+  });
+
   const getCleanNickname = () => inputNickname.value.trim().slice(0, 16) || '匿名球星';
 
   inputNickname.addEventListener('change', () => {
@@ -320,6 +329,7 @@ function bootstrap(): void {
       httpBase: backendBase,
       mcpUrl: `${backendBase}/mcp`,
       skillUrl: `${backendBase}/skill/SKILL.md`,
+      feedbackProtocolUrl: `${backendBase}/feedback-protocol.md`,
       wsUrl: backendBase.replace(/^http/, 'ws') + '/ws',
     };
     renderConnectGuide(lobbyAgentConnect, endpoints, null, showToast);
@@ -588,6 +598,7 @@ function bootstrap(): void {
   // ==================== 房间列表与赛前战术室渲染 ====================
   const renderRoomList = (rooms: RoomSummary[]) => {
     const publicRooms = rooms.filter((r) => !r.isSinglePlayer);
+    adminPanel.setRooms(publicRooms);
     navRoomCount.textContent = String(publicRooms.length);
     homeRoomBadge.textContent = `${publicRooms.length} 房间`;
 

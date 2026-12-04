@@ -2,7 +2,6 @@ import {
   GAME_CONFIG,
   getFormationPosition,
   getRolesForMode,
-  type MatchMode,
   type TeamId,
 } from '@lan-soccer/shared/config';
 import type {
@@ -345,7 +344,14 @@ function stepActivePlay(match: MatchState, roomId: string, dt: number): void {
         const serverCharged = clamp(nextHeld / maxChargeSec, 0, 1);
         const fairCharge =
           actInput.action === 'shoot'
-            ? clamp(Math.min(actInput.chargeRatio || 0.35, Math.max(0.35, serverCharged)), 0.18, 1)
+            ? clamp(
+                Math.min(
+                  actInput.chargeRatio || GAME_CONFIG.actions.instantShotChargeCap,
+                  Math.max(GAME_CONFIG.actions.instantShotChargeCap, serverCharged),
+                ),
+                GAME_CONFIG.actions.minShotCharge,
+                1,
+              )
             : actInput.chargeRatio;
         performKick(world, p, actInput.action, fairCharge);
         if (actInput.action === 'shoot') {
@@ -580,6 +586,16 @@ function handleTimeExpired(match: MatchState, wasOvertime: boolean): void {
   pushEvent(match, {
     type: 'match_end',
     message: `全场比赛结束 ${match.score.red} : ${match.score.blue}`,
+  });
+}
+
+/** 超级管理员强制结束：保留当前比分并发出 match_end，房间留给重开或解散。 */
+export function forceFinishMatch(match: MatchState, reason: string): void {
+  match.phase = 'finished';
+  match.pendingActions.clear();
+  pushEvent(match, {
+    type: 'match_end',
+    message: `${reason} ${match.score.red} : ${match.score.blue}`,
   });
 }
 

@@ -45,6 +45,7 @@ export interface AgentConnectEndpoints {
   httpBase: string;
   mcpUrl: string;
   skillUrl: string;
+  feedbackProtocolUrl: string;
   wsUrl: string;
 }
 
@@ -57,6 +58,7 @@ export function deriveEndpoints(wsUrl: string): AgentConnectEndpoints {
     httpBase,
     mcpUrl: `${httpBase}/mcp`,
     skillUrl: `${httpBase}/skill/SKILL.md`,
+    feedbackProtocolUrl: `${httpBase}/feedback-protocol.md`,
     wsUrl,
   };
 }
@@ -97,6 +99,7 @@ export function renderConnectGuide(
   const skillPrompt = roomId
     ? `请先阅读 ${endpoints.skillUrl} 与房间描述 ${endpoints.httpBase}/api/rooms/${roomId}/invite?format=markdown，先询问参与人选择「亲自踢 / Agent替玩 / 观战」与命名，再通过 MCP ${endpoints.mcpUrl} 公平接入房间 ${roomId}。`
     : `请先阅读 ${endpoints.skillUrl}，先询问我要「亲自踢 / Agent替玩 / 观战」、赛制(1v1或2v2)与角色名，然后调用 MCP ${endpoints.mcpUrl} 的 setup_agent_match 帮我开局并发回直达链接。`;
+  const protocolPrompt = `接入前请先完整阅读 ${endpoints.feedbackProtocolUrl}（消息时间线、每个 ai_action_feedback outcome 的含义与下一步、蓄力与冷却数值、服务端主动推送），再${roomId ? `加入房间 ${roomId}` : '创建或加入房间'}开始比赛。`;
 
   container.innerHTML = '';
 
@@ -122,6 +125,14 @@ export function renderConnectGuide(
       value: endpoints.skillUrl,
       copyValue: skillPrompt,
       copyLabel: 'Agent 接入提示词',
+      btnText: '复制提示词',
+    },
+    {
+      tag: 'PROTO',
+      title: 'Agent 实时交互与反馈协议（服务端按物理参数实时生成：每个 outcome 的含义与下一步、蓄力与冷却数值）',
+      value: endpoints.feedbackProtocolUrl,
+      copyValue: protocolPrompt,
+      copyLabel: 'Agent 协议阅读提示词',
       btnText: '复制提示词',
     },
     {

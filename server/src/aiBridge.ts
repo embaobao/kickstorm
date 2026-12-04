@@ -3,6 +3,7 @@ import type { AiActionMessage, AiObservation, PlayerInputPayload } from '@lan-so
 import { clamp, sanitizeAxisPair } from '@lan-soccer/shared/physicsMath';
 import { computeAiDecision } from '@lan-soccer/shared/aiLogic';
 import type { MatchState } from './match';
+import { AI_MIN_INPUT_INTERVAL_MS } from './agentProtocol';
 
 const ALLOWED_AI_ACTIONS: Record<string, true> = {
   none: true,
@@ -38,7 +39,7 @@ export function validateExternalAiAction(
   lastCmdMs: number,
   seq: number,
 ): AiValidationResult | AiValidationError {
-  const minIntervalMs = Math.floor(1000 / GAME_CONFIG.network.aiMaxCmdHz) - 4;
+  const minIntervalMs = AI_MIN_INPUT_INTERVAL_MS;
   if (lastCmdMs > 0 && nowMs - lastCmdMs < minIntervalMs) {
     return {
       ok: false,
@@ -67,7 +68,7 @@ export function validateExternalAiAction(
   const axis = sanitizeAxisPair(raw.moveX, raw.moveZ);
   const charge = typeof raw.charge === 'number' && Number.isFinite(raw.charge)
     ? clamp(raw.charge, 0, 1)
-    : 0.35;
+    : GAME_CONFIG.actions.instantShotChargeCap;
 
   const thought =
     typeof raw.thought === 'string' && raw.thought.trim().length > 0

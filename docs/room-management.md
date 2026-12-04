@@ -166,9 +166,48 @@ Agent 断开 ──► 立即 detachExternalAi，槽位交回内置 AI
 | POST | `/api/rooms/:id/start` | 开赛 |
 | POST | `/api/rooms/:id/rename` | `{ playerId, name }` |
 | POST | `/api/rooms/:id/strategy` | `{ playerId, style?, directive?, immediateAction? }` |
+| GET | `/api/admin/check` | 校验管理员令牌，请求头 `Authorization: Bearer <token>` |
+| POST | `/api/rooms/:id/end` | 管理员：`{ reason }` 强制结束进行中的比赛 |
+| POST | `/api/rooms/:id/kick` | 管理员：`{ clientId?, playerId?, reason }` 移出一名成员 |
+| DELETE | `/api/rooms/:id` | 管理员：解散房间 |
 
 ## 12. 局域网入口与分享链接
 
 - `getLocalLanAddresses()` 过滤回环与 `169.254.*`，优先物理网卡（`en0` 等），把 `bridge*` / `utun*` / `docker*` / `veth*` 等虚拟网卡排到最后。
 - UDP `41234` 每 2 秒广播服务信标，收到 `DISCOVER_LAN_SOCCER` 时单播回复；端口被占用时静默降级。
 - 分享链接格式：`http://<IP>:5173/?room=RM_xxx`（可选 `&spectate=1` 直接观战）。前端读到 `?room=` 后弹出「亲自操控 / 派 Agent 替玩 / 观战」选择，再发 `join_room`。
+
+## 13. 超级管理员（令牌鉴权）
+
+超级管理员负责整个服务端的房间秩序：结束僵持的比赛、移出捣乱成员、解散废弃房间。实现见 `server/src/adminAuth.ts`（鉴权）、`server/src/roomManager.ts` 的 `endRoomMatch` / `kickRoomMember` / `deleteRoom`，前端是大厅「局域网大厅」顶部的管理员栏（`client/src/adminPanel.ts`）。
+
+**令牌从哪来**
+
+- 设置环境变量 `KICKSTORM_ADMIN_TOKEN` 后令牌固定。
+- 未设置时每次启动随机生成一个，打印在服务端启动日志里（`超级管理员令牌（本次启动随机生成…）`）。
+
+**怎么用**
+
+| 入口 | 做法 |
+| --- | --- |
+| REST | 每个管理请求带请求头 `Authorization: Bearer <token>` |
+| MCP（Streamable HTTP） | 每个 `POST /mcp` 请求带同样的请求头；该会话才能调用 `admin_*` 工具 |
+| MCP（stdio 桥接） | 启动前设置环境变量 `KICKSTORM_ADMIN_TOKEN`，桥接会自动加上请求头 |
+| 网页大厅 | 管理员栏粘贴令牌 → 「开启」；令牌只存在当前标签页的 `sessionStorage` |
+
+**能做什么**
+
+| 操作 | 条件 | 效果 |
+| --- | --- | --- |
+| 结束比赛 | 房间处于进行中阶段 | 保留当前比分，全场收到 `match_end`，房间保留，可重开或解散 |
+| 移出成员 | 人类按 `clientId`，外部 Agent 按 `playerId` 或 `clientId` | 被移出者收到 `room_left` 与原因；人类槽位交回内置 AI，Agent 槽位同样交回内置 AI；房间里只剩零人且无 Agent 时房间随即回收 |
+| 解散房间 | 房间存在 | 所有人类、观战者、Agent 收到 `room_left` 并请离，重连令牌失效，房间立即删除 |
+
+**返回码**
+
+| 状态 | 含义 |
+| --- | --- |
+| `200` | 成功，返回 `{ ok: true, message }` |
+| `403` `ADMIN_REQUIRED` | 缺少或错误的令牌 |
+| `404` `ROOM_NOT_FOUND` / `MEMBER_NOT_FOUND` | 房间或成员不存在 |
+| `409` `NO_RUNNING_MATCH` | 比赛不在进行中，无法结束 |

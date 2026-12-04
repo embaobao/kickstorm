@@ -5,6 +5,8 @@ import type { ActionKind, AgentTacticalStyle, ClientMessage, RoomConfig } from '
 import { RoomManager } from './roomManager';
 import { getLocalLanAddresses, startLanDiscovery } from './lanDiscovery';
 import { readAgentSkillMarkdown, SoccerMcpHandler } from './mcpHandler';
+import { loadAdminAuth } from './adminAuth';
+import { buildFeedbackProtocolMarkdown, describeFairRules } from './agentProtocol';
 
 interface WsData {
   clientId: string;
@@ -13,6 +15,9 @@ interface WsData {
 export interface RunningSoccerServer {
   port: number;
   roomManager: RoomManager;
+  adminToken: string;
+  /** true 表示令牌来自 KICKSTORM_ADMIN_TOKEN，false 表示本次启动随机生成 */
+  adminConfigured: boolean;
   stop: () => void;
 }
 
@@ -30,8 +35,8 @@ function parseClientMessage(raw: string): ClientMessage | null {
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
 /**
@@ -42,6 +47,8 @@ export function startSoccerServer(options?: {
   port?: number;
   enableLanBroadcast?: boolean;
   clientDistDir?: string;
+  /** 固定超级管理员令牌（测试用）；默认读 KICKSTORM_ADMIN_TOKEN，未配置则每次启动随机生成 */
+  adminToken?: string;
 }): RunningSoccerServer {
   const port = options?.port ?? Number(process.env.PORT || GAME_CONFIG.network.defaultServerPort);
   const enableLan = options?.enableLanBroadcast ?? true;
@@ -50,7 +57,8 @@ export function startSoccerServer(options?: {
 
   const roomManager = new RoomManager();
   roomManager.startLoop();
-  const mcpHandler = new SoccerMcpHandler(roomManager);
+  const admin = loadAdminAuth(options?.adminToken);
+  const mcpHandler = new SoccerMcpHandler(roomManager, admin);
 
   let clientCounter = 1;
 
@@ -89,6 +97,13 @@ export function startSoccerServer(options?: {
         return new Response('WebSocket upgrade failed', { status: 400 });
       }
 
+      // Agent 实时交互与反馈协议：按 GAME_CONFIG 实时生成，文档数值不会与物理引擎脱节
+      if (url.pathname === '/feedback-protocol.md' && req.method === 'GET') {
+        return new Response(buildFeedbackProtocolMarkdown(describeFairRules()), {
+          headers: { ...CORS_HEADERS, 'Content-Type': 'text/markdown; charset=utf-8' },
+        });
+      }
+
       if (url.pathname === '/api/info') {
         const lanIps = getLocalLanAddresses();
         return Response.json(
@@ -99,6 +114,7 @@ export function startSoccerServer(options?: {
             wsUrls: lanIps.map((ip) => `ws://${ip}:${srv.port}/ws`),
             mcpUrls: lanIps.map((ip) => `http://${ip}:${srv.port}/mcp`),
             skillUrls: lanIps.map((ip) => `http://${ip}:${srv.port}/skill/SKILL.md`),
+            feedbackProtocolUrls: lanIps.map((ip) => `http://${ip}:${srv.port}/feedback-protocol.md`),
             roomCount: roomManager.getRoomCount(),
             physicsHz: GAME_CONFIG.network.physicsHz,
             broadcastHz: GAME_CONFIG.network.broadcastHz,
@@ -182,13 +198,33 @@ export function startSoccerServer(options?: {
           .catch(() => Response.json({ error: 'INVALID_JSON' }, { status: 400, headers: CORS_HEADERS }));
       }
 
+      // 超级管理员令牌校验入口（大厅管理员面板验证令牌用）
+      if (url.pathname === '/api/admin/check' && req.method === 'GET') {
+        return admin.requireAdmin(req) ?? Response.json({ ok: true }, { headers: CORS_HEADERS });
+      }
+
       // 单房间详情、邀请描述、策略交互、实时行为流、改名与开赛 REST 接口
-      const roomMatch = /^\/api\/rooms\/([^/]+)(?:\/(behavior|rename|start|invite|strategy))?$/.exec(
+      const roomMatch = /^\/api\/rooms\/([^/]+)(?:\/(behavior|rename|start|invite|strategy|end|kick))?$/.exec(
         url.pathname,
       );
       if (roomMatch) {
         const roomId = decodeURIComponent(roomMatch[1]);
         const sub = roomMatch[2];
+
+        // 超级管理员操作：解散房间（DELETE）、结束比赛（end）、移出成员（kick），统一 Bearer 令牌校验
+        const needsAdmin = req.method === 'DELETE' || sub === 'end' || sub === 'kick';
+        if (needsAdmin) {
+          const denied = admin.requireAdmin(req);
+          if (denied) return denied;
+        }
+        const adminStatus = (res: { ok: boolean; code?: string }): number =>
+          res.ok ? 200 : res.code === 'NO_RUNNING_MATCH' ? 409 : 404;
+
+        if (req.method === 'DELETE') {
+          if (sub) return new Response(null, { status: 405, headers: CORS_HEADERS });
+          const res = roomManager.deleteRoom(roomId, '房间已被管理员解散');
+          return Response.json(res, { status: adminStatus(res), headers: CORS_HEADERS });
+        }
 
         if (!sub && req.method === 'GET') {
           const detail = roomManager.getRoomDetail(roomId);
@@ -323,6 +359,32 @@ export function startSoccerServer(options?: {
           return Response.json(res, { status: res.ok ? 200 : 404, headers: CORS_HEADERS });
         }
 
+        if (sub === 'end' && req.method === 'POST') {
+          const res = roomManager.endRoomMatch(roomId, '管理员终止比赛');
+          return Response.json(res, { status: adminStatus(res), headers: CORS_HEADERS });
+        }
+
+        if (sub === 'kick' && req.method === 'POST') {
+          return req
+            .json()
+            .then((body: unknown) => {
+              const p =
+                typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+              const res = roomManager.kickRoomMember(
+                roomId,
+                {
+                  clientId: typeof p.clientId === 'string' ? p.clientId : undefined,
+                  playerId: typeof p.playerId === 'string' ? p.playerId : undefined,
+                },
+                typeof p.reason === 'string' && p.reason.trim()
+                  ? p.reason.trim().slice(0, 60)
+                  : '被管理员移出房间',
+              );
+              return Response.json(res, { status: adminStatus(res), headers: CORS_HEADERS });
+            })
+            .catch(() => Response.json({ error: 'INVALID_JSON' }, { status: 400, headers: CORS_HEADERS }));
+        }
+
         if (sub === 'rename' && req.method === 'POST') {
           return req
             .json()
@@ -403,6 +465,8 @@ export function startSoccerServer(options?: {
   return {
     port: server.port ?? port,
     roomManager,
+    adminToken: admin.token,
+    adminConfigured: admin.configured,
     stop() {
       discovery?.stop();
       roomManager.stopLoop();
@@ -424,4 +488,9 @@ if (import.meta.main) {
     console.log(`   - 局域网访问页面（生产构建）: http://${ip}:${running.port}`);
   }
   console.log(`   - UDP 发现广播端口: ${GAME_CONFIG.network.lanDiscoveryPort}\n`);
+  if (!running.adminConfigured) {
+    console.log(
+      `   - 超级管理员令牌（本次启动随机生成，设置 KICKSTORM_ADMIN_TOKEN 可固定）: ${running.adminToken}\n`,
+    );
+  }
 }

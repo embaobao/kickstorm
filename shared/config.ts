@@ -77,6 +77,8 @@ export const GAME_CONFIG = {
     shotMinLift: 3.2,
     shotMaxLift: 8.2,
     shotMaxChargeSec: 1.1,
+    instantShotChargeCap: 0.35, // 未蓄力直接射门的力度上限（人类与 Agent 共用，防 0ms 满力瞬发）
+    minShotCharge: 0.18,
     superShotSpeed: 36.5,
     superShotLift: 6.4,
     superShotCurve: 9.5,

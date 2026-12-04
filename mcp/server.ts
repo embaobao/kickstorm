@@ -28,6 +28,9 @@ async function forwardLine(line: string): Promise<void> {
     Accept: 'application/json',
   };
   if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+  // 超级管理员令牌透传：配置后这个 stdio 会话即可调用 admin_* 工具
+  const adminToken = process.env.KICKSTORM_ADMIN_TOKEN?.trim();
+  if (adminToken) headers['Authorization'] = `Bearer ${adminToken}`;
 
   try {
     const res = await fetch(mcpEndpoint, {

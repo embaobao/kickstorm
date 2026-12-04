@@ -27,10 +27,11 @@
 
 | 方式 | 适合谁 | 特点 |
 | --- | --- | --- |
-| **Streamable HTTP MCP** `POST /mcp` | Claude、ChatGPT 等支持远程 MCP 的客户端 | 零安装，配置一个 URL 即可用 13 个工具；`send_action` 默认等 1 个物理帧后返回物理回执 |
+| **Streamable HTTP MCP** `POST /mcp` | Claude、ChatGPT 等支持远程 MCP 的客户端 | 零安装，配置一个 URL 即可用 13 个 Agent 工具（另有 3 个需管理员令牌的 `admin_*` 工具）；`send_action` 默认等 1 个物理帧后返回物理回执 |
 | **stdio MCP** `bun run mcp` | 只支持本地命令型 MCP 的客户端 | 把 stdin/stdout 的 JSON-RPC 转发到 `KICKSTORM_URL/mcp`（默认 `http://127.0.0.1:3001`） |
 | **WebSocket** `ws://HOST/ws` | 自己写策略代码的 Agent | 30Hz 推送观测、60Hz 指令上限、毫秒级回执；适合高频实时控制 |
 | **Skill 文档** `GET /skill/SKILL.md` | 所有 Agent 的第一步 | 告诉 Agent 完整协议、坐标系、公平规则和「先问用户要人玩还是 Agent 替玩」的交互流程 |
+| **反馈协议** `soccer://feedback-protocol` / `GET /feedback-protocol.md` | 第一次 `send_action` 之前 | 由服务端从 `GAME_CONFIG` 生成：消息时间线、每个 `outcome` 的含义与下一步、蓄力与冷却数值 |
 
 MCP 客户端配置示例：
 
@@ -67,7 +68,7 @@ MCP 客户端配置示例：
 ```
 Agent                              服务端
   │ initialize ─────────────────────►│  返回 Mcp-Session-Id
-  │ tools/list ─────────────────────►│  13 个工具
+  │ tools/list ─────────────────────►│  13 个 Agent 工具（+3 个 admin_*）
   │ list_rooms ─────────────────────►│  现有房间
   │                                   │
   │  ← 先向用户确认：人玩还是 Agent 替玩？1v1/2v2？名字？战术？ →
@@ -249,3 +250,31 @@ Client                                     Server
 | `HUMAN_IN_MATCH` | 有真人时禁止服务端托管连踢 |
 | `STRATEGY_FAILED` | 目标槽位是真人，无法下达 Agent 战术 |
 | HTTP `404`（MCP） | `Mcp-Session-Id` 失效，重新 `initialize` |
+
+## 10. 实时交互与反馈协议
+
+Agent 与服务端的实时交互规则不靠口口相传：服务端用 `server/src/agentProtocol.ts` 从 `GAME_CONFIG` 生成一份协议文档，蓄力时间、冷却、频率等数值直接取自物理引擎同一份配置，改配置文档自动跟着变。
+
+三条接入路径拿到的内容一致：
+
+| 路径 | 怎么拿 |
+| --- | --- |
+| MCP | `resources/read` `{ "uri": "soccer://feedback-protocol" }`；`initialize` 的 `instructions` 会提示先读它 |
+| HTTP | `GET /feedback-protocol.md`（开发模式下 `http://<HOST>:5173/feedback-protocol.md` 也走代理） |
+| WebSocket / MCP 入场 | `ai_joined`、`join_match`、`setup_agent_match` 的返回里带 `rules`（数值摘要）和 `protocolUri` |
+
+协议文档包含：
+
+1. **消息时间线**：你发什么、服务端何时回什么（`ai_action` → 下一物理帧 → `ai_action_feedback`；30Hz `ai_observation`）。
+2. **`ai_action` 每个字段**的含义与取值（`moveX/moveZ`、`sprint`、`charging`、`action`、`seq`、`thought`）。
+3. **每个 `feedback.outcome`** 的含义与建议的下一步（见 3.2 节的表，文档里同样由 `OUTCOME_DOCS` 生成）。
+4. **数值速查**：物理帧、输入最小间隔、感知频率、满力蓄力、瞬射上限、冲刺 / 铲球 / 切人冷却、超级射门能量。
+5. **蓄力射门怎么打**：持续发 `charging: true` 直到 `feedback.chargeRatio` 接近 1，再发 `action: "shoot"`。
+6. **出球方向**：只看 `player.facing`，`targetX/targetZ` 不参与瞄准。
+7. **比赛阶段门控**：哪些阶段接受哪些动作。
+8. **服务端主动推送**：`ai_observation`、`ai_action_feedback`、`agent_coach_order`、`room_left`、`error`，以及收到后该怎么反应。
+9. **推荐决策循环**（MCP 单步与 WebSocket 逐帧两种写法）。
+
+## 11. 超级管理员（可选）
+
+房间管理操作需要管理员令牌，Agent 默认不需要。需要时见 [room-management.md 第 13 节](./room-management.md#13-超级管理员令牌鉴权)；MCP 侧对应 `admin_end_match`、`admin_kick_member`、`admin_delete_room` 三个工具，缺令牌返回 `ADMIN_REQUIRED`。

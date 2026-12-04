@@ -3,7 +3,9 @@ import path from 'node:path';
 import type { TeamId } from '@lan-soccer/shared/config';
 import type { ActionKind, AgentTacticalStyle, AiActionMessage } from '@lan-soccer/shared/protocol';
 import type { RoomManager, SetupAgentRosterItem } from './roomManager';
+import type { AdminAuth } from './adminAuth';
 import { getLocalLanAddresses } from './lanDiscovery';
+import { buildFeedbackProtocolMarkdown, describeFairRules, FEEDBACK_PROTOCOL_URI } from './agentProtocol';
 
 const PROTOCOL_VERSION = '2025-03-26';
 const SKILL_PATH = path.resolve(import.meta.dir, '../../skills/lan-soccer-agent/SKILL.md');
@@ -26,6 +28,8 @@ interface McpSession {
   id: string;
   createdAtMs: number;
   agentIds: Set<string>;
+  /** 该会话是否在某个请求里出示过超级管理员令牌；admin_* 工具据此放行 */
+  isAdmin: boolean;
 }
 
 const MCP_TOOLS = [
@@ -273,6 +277,47 @@ const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'admin_end_match',
+    description:
+      '【超级管理员，需请求头 Authorization: Bearer <KICKSTORM_ADMIN_TOKEN>】强制结束房间里进行中的比赛：保留当前比分、全场收到 match_end，房间留着可重开或解散。',
+    inputSchema: {
+      type: 'object',
+      properties: { roomId: { type: 'string' } },
+      required: ['roomId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'admin_kick_member',
+    description:
+      '【超级管理员，需 Authorization: Bearer 令牌】把一名成员移出房间：人类按 clientId、外部 Agent 按 playerId（如 blue_0）或其 clientId 定位；被移出者收到 room_left 与原因，Agent 槽位交回内置 AI。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roomId: { type: 'string' },
+        clientId: { type: 'string', description: '人类成员的连接 ID（见 get_room_detail 的 members[].clientId）' },
+        playerId: { type: 'string', description: '球员槽位 ID，如 red_0 / blue_1' },
+        reason: { type: 'string', description: '移出原因，原样发给被移出者（最多 60 字）' },
+      },
+      required: ['roomId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'admin_delete_room',
+    description:
+      '【超级管理员，需 Authorization: Bearer 令牌】解散房间：所有人类、观战者与 Agent 收到 room_left 并请离，重连令牌随即失效。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        roomId: { type: 'string' },
+        reason: { type: 'string', description: '解散原因，原样发给全部成员（最多 60 字）' },
+      },
+      required: ['roomId'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export function readAgentSkillMarkdown(serverOrigin?: string): string {
@@ -295,7 +340,10 @@ export function readAgentSkillMarkdown(serverOrigin?: string): string {
 export class SoccerMcpHandler {
   private readonly sessions = new Map<string, McpSession>();
 
-  constructor(private readonly roomManager: RoomManager) {}
+  constructor(
+    private readonly roomManager: RoomManager,
+    private readonly admin: AdminAuth,
+  ) {}
 
   async handleHttpRequest(req: Request, corsHeaders: Record<string, string>): Promise<Response> {
     const headers: Record<string, string> = {
@@ -376,13 +424,23 @@ export class SoccerMcpHandler {
       sessionId = '';
     }
 
+    // 管理员身份按请求头判定；会话里记一笔，之后没带令牌的请求也沿用（令牌只在建立会话时出示一次即可）
+    const isAdmin =
+      this.admin.isAdminRequest(req) ||
+      (sessionId ? (this.sessions.get(sessionId)?.isAdmin ?? false) : false);
+
     const responses: JsonRpcResponse[] = [];
     for (const item of items) {
       if (item.method === 'initialize' && !sessionId) {
         sessionId = `mcp_${Math.random().toString(36).slice(2, 12)}`;
-        this.sessions.set(sessionId, { id: sessionId, createdAtMs: Date.now(), agentIds: new Set() });
+        this.sessions.set(sessionId, {
+          id: sessionId,
+          createdAtMs: Date.now(),
+          agentIds: new Set(),
+          isAdmin,
+        });
       }
-      const res = await this.dispatchRpc(item, sessionId || null, origin);
+      const res = await this.dispatchRpc(item, sessionId || null, origin, isAdmin);
       if (res) responses.push(res);
     }
 
@@ -409,6 +467,7 @@ export class SoccerMcpHandler {
     req: JsonRpcRequest,
     sessionId: string | null,
     origin: string,
+    isAdmin: boolean,
   ): Promise<JsonRpcResponse | null> {
     const hasId = req.id !== undefined;
     const id = req.id ?? null;
@@ -440,7 +499,7 @@ export class SoccerMcpHandler {
               version: '1.0.0',
             },
             instructions:
-              'KickStorm (绿茵风暴 3D) MCP Server: call setup_agent_match to proxy-start a match, or list_rooms/create_arena -> join_match (outfield slots only, fair 30Hz perception) -> send_action/set_agent_strategy (always include a brief thought so spectators see your live actions).',
+              'KickStorm (绿茵风暴 3D) MCP Server: call setup_agent_match to proxy-start a match, or list_rooms/create_arena -> join_match (outfield slots only, fair 30Hz perception) -> send_action/set_agent_strategy (always include a brief thought so spectators see your live actions). Before your first send_action, read resource soccer://feedback-protocol: the real-time loop, every ai_action_feedback outcome and what to do next, charge and cooldown numbers.',
           },
         };
 
@@ -467,6 +526,13 @@ export class SoccerMcpHandler {
                 name: 'Live Rooms',
                 description: '当前服务端实时房间列表',
                 mimeType: 'application/json',
+              },
+              {
+                uri: FEEDBACK_PROTOCOL_URI,
+                name: 'Real-Time Feedback Protocol',
+                description:
+                  'Agent 实时交互与反馈协议：消息时间线、ai_action 字段、每个 ai_action_feedback outcome 的含义与下一步、蓄力与冷却数值、服务端主动推送',
+                mimeType: 'text/markdown',
               },
             ],
           },
@@ -504,6 +570,21 @@ export class SoccerMcpHandler {
             },
           };
         }
+        if (uri === FEEDBACK_PROTOCOL_URI) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              contents: [
+                {
+                  uri,
+                  mimeType: 'text/markdown',
+                  text: buildFeedbackProtocolMarkdown(describeFairRules()),
+                },
+              ],
+            },
+          };
+        }
         return {
           jsonrpc: '2.0',
           id,
@@ -517,7 +598,7 @@ export class SoccerMcpHandler {
           req.params?.arguments && typeof req.params.arguments === 'object'
             ? (req.params.arguments as Record<string, unknown>)
             : {};
-        const result = await this.executeTool(toolName, args, sessionId, origin);
+        const result = await this.executeTool(toolName, args, sessionId, origin, isAdmin);
         return { jsonrpc: '2.0', id, result };
       }
 
@@ -535,6 +616,7 @@ export class SoccerMcpHandler {
     args: Record<string, unknown>,
     sessionId: string | null,
     origin?: string,
+    isAdmin = false,
   ): Promise<{
     content: Array<{ type: 'text'; text: string }>;
     structuredContent?: unknown;
@@ -564,6 +646,11 @@ export class SoccerMcpHandler {
         skillUrl: `http://${lanIp}:${backendPort}/skill/SKILL.md`,
       };
     };
+
+    // 超级管理员工具统一在这里拦：没有令牌的会话连工具参数都不解析
+    if (name.startsWith('admin_') && !isAdmin) {
+      return fail('需要超级管理员令牌：请求头 Authorization: Bearer <KICKSTORM_ADMIN_TOKEN>', 'ADMIN_REQUIRED');
+    }
 
     switch (name) {
       case 'setup_agent_match': {
@@ -629,6 +716,8 @@ export class SoccerMcpHandler {
           ...res,
           roomId: res.room.roomId,
           ...buildMatchLinks(res.room.roomId),
+          rules: describeFairRules(),
+          protocolUri: FEEDBACK_PROTOCOL_URI,
         });
       }
 
@@ -676,7 +765,7 @@ export class SoccerMcpHandler {
         if (sessionId) {
           this.sessions.get(sessionId)?.agentIds.add(res.agentId);
         }
-        return ok(res);
+        return ok({ ...res, rules: describeFairRules(), protocolUri: FEEDBACK_PROTOCOL_URI });
       }
 
       case 'rename_agent': {
@@ -800,6 +889,37 @@ export class SoccerMcpHandler {
         const res = this.roomManager.removeVirtualAgent(agentId);
         if (sessionId) this.sessions.get(sessionId)?.agentIds.delete(agentId);
         return res.ok ? ok(res) : fail(res.message);
+      }
+
+      case 'admin_end_match': {
+        const roomId = typeof args.roomId === 'string' ? args.roomId : '';
+        const res = this.roomManager.endRoomMatch(roomId, '管理员终止比赛');
+        return res.ok ? ok(res) : fail(res.message, res.code);
+      }
+
+      case 'admin_kick_member': {
+        const roomId = typeof args.roomId === 'string' ? args.roomId : '';
+        const res = this.roomManager.kickRoomMember(
+          roomId,
+          {
+            clientId: typeof args.clientId === 'string' ? args.clientId : undefined,
+            playerId: typeof args.playerId === 'string' ? args.playerId : undefined,
+          },
+          typeof args.reason === 'string' && args.reason.trim()
+            ? args.reason.trim().slice(0, 60)
+            : '被管理员移出房间',
+        );
+        return res.ok ? ok(res) : fail(res.message, res.code);
+      }
+
+      case 'admin_delete_room': {
+        const roomId = typeof args.roomId === 'string' ? args.roomId : '';
+        const reason =
+          typeof args.reason === 'string' && args.reason.trim()
+            ? args.reason.trim().slice(0, 60)
+            : '房间已被管理员解散';
+        const res = this.roomManager.deleteRoom(roomId, reason);
+        return res.ok ? ok(res) : fail(res.message, res.code);
       }
 
       default:

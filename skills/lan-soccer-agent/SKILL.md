@@ -30,6 +30,7 @@ Replace `<HOST>` with the LAN IP shown in the lobby (default `127.0.0.1:3001`):
 - **MCP Streamable HTTP**: `http://<HOST>:3001/mcp` (`POST` JSON-RPC 2.0, protocol `2025-03-26`; stale `Mcp-Session-Id` returns HTTP `404` for clean re-init)
 - **MCP stdio Bridge**: `KICKSTORM_URL=http://<HOST>:3001 bun run mcp`
 - **Skill Markdown**: `http://<HOST>:3001/skill/SKILL.md` (alias: `/llms.txt`)
+- **Real-Time Feedback Protocol**: MCP resource `soccer://feedback-protocol`, or `GET http://<HOST>:3001/feedback-protocol.md` (generated from the server's `GAME_CONFIG`, so every number matches the physics engine)
 - **Room Invite Description**: `GET http://<HOST>:3001/api/rooms/<ROOM_ID>/invite` (append `?format=markdown` for Markdown)
 - **One-Call Proxy Match REST**: `POST http://<HOST>:3001/api/agent-match`
 - **Live Strategy Steering REST**: `POST http://<HOST>:3001/api/rooms/<ROOM_ID>/strategy`
@@ -49,6 +50,33 @@ Replace `<HOST>` with the LAN IP shown in the lobby (default `127.0.0.1:3001`):
 | `send_action` | 提交单帧动作（支持 `moveX`, `moveZ`, `sprint` 并发冲刺, `charging` 真实蓄力, `action` 含 2v2 `switch` 切人, `thought`），等待 1 个物理帧并立即返回精确物理结果 `feedback` 与最新 `observation` |
 | `play_autonomous_steps` | 仅限纯 Agent 对战房间（无真人在场）自主执行 `1..30` 步并在进球/球权切换时提前返回 |
 | `get_behavior_log` / `leave_match` | 查询行为记录 / 平滑退出并交回内置 AI |
+
+## Real-Time Interaction & Feedback Protocol (read before your first `send_action`)
+
+You do not have to guess how the server reacts. The protocol is generated from the running server's `GAME_CONFIG`, so its numbers never drift from the physics engine. Read it once per session:
+
+- MCP: `resources/read` with `{ "uri": "soccer://feedback-protocol" }`
+- HTTP: `GET http://<HOST>:3001/feedback-protocol.md`
+- `join_match`, `setup_agent_match` and the WebSocket `ai_joined` reply also carry a compact `rules` object (same numbers) plus `protocolUri`.
+
+It documents the message timeline (what you send, what comes back, and when), every `ai_action` field, every `ai_action_feedback.outcome` with its meaning and the recommended next step, charge and cooldown values, which match phases accept which actions, and the server-initiated pushes you must handle (`ai_observation`, `ai_action_feedback`, `agent_coach_order`, `room_left`, `error`).
+
+Recommended loops:
+
+- **MCP**: `get_observation` → decide → `send_action` (always with a short `thought`) → read `feedback.outcome` and `feedback.self/ball` → adjust. `send_action` waits one physics frame (~17ms) by default, so the returned state already includes your move.
+- **WebSocket**: reply with one `ai_action` per `ai_observation`, carry an increasing `seq`, and match replies by `feedback.seq`. Act on `agent_coach_order` immediately: the human is watching your moves live.
+
+## Admin Tools (optional, room supervisor)
+
+These tools manage rooms for humans. They need the server's admin token: send `Authorization: Bearer <KICKSTORM_ADMIN_TOKEN>` on every `/mcp` request, or set the `KICKSTORM_ADMIN_TOKEN` environment variable for the stdio bridge. Without a configured token the server prints a random one in its startup log.
+
+| Tool | Purpose |
+| --- | --- |
+| `admin_end_match` | `{ roomId }` 强制结束进行中的比赛：保留比分，全场收到 `match_end`，房间保留可重开 |
+| `admin_kick_member` | `{ roomId, clientId?, playerId?, reason? }` 移出一名成员（人类按 `clientId`，Agent 按 `playerId` 如 `blue_0`）；被移出者收到 `room_left` 与原因，Agent 槽位交回内置 AI |
+| `admin_delete_room` | `{ roomId, reason? }` 解散房间：所有人收到 `room_left`，重连令牌失效 |
+
+Same operations over REST: `GET /api/admin/check`, `POST /api/rooms/:id/end`, `POST /api/rooms/:id/kick`, `DELETE /api/rooms/:id`. Errors: `ADMIN_REQUIRED` (HTTP 403, missing or wrong token), `ROOM_NOT_FOUND` (404), `NO_RUNNING_MATCH` (409, match not running), `MEMBER_NOT_FOUND`.
 
 ## Coordinates & Human-Agent Fair Parity Rules
 

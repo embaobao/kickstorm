@@ -25,6 +25,8 @@
 | **Agent 怎么接入**：MCP / WebSocket / Skill 三条路径、槽位模型、`setup_agent_match`、`send_action` 回执、人机同权规则、错误码 | [docs/agent-integration.md](./docs/agent-integration.md) |
 | **房间怎么管理**：创建路径、队伍分配、控制权切换、观战与「Agent 替我玩」、开赛条件、断线重连、回收、REST 速查 | [docs/room-management.md](./docs/room-management.md) |
 | 给 Agent 读的协议说明（运行时也由 `GET /skill/SKILL.md` 提供） | [skills/lan-soccer-agent/SKILL.md](./skills/lan-soccer-agent/SKILL.md) |
+| **Agent 实时反馈协议**：消息时间线、每个 `outcome` 的含义与下一步、蓄力与冷却数值（由 `GAME_CONFIG` 生成，运行时 `GET /feedback-protocol.md`） | [docs/agent-integration.md 第 10 节](./docs/agent-integration.md#10-实时交互与反馈协议) |
+| **超级管理员**：令牌、结束比赛、移出成员、解散房间 | [docs/room-management.md 第 13 节](./docs/room-management.md#13-超级管理员令牌鉴权) |
 | 贡献流程 / 安全报告 / 变更记录 | [CONTRIBUTING.md](./CONTRIBUTING.md) · [SECURITY.md](./SECURITY.md) · [CHANGELOG.md](./CHANGELOG.md) |
 
 ## 界面预览
@@ -134,6 +136,8 @@ KICKSTORM_URL=http://127.0.0.1:3001 bun run mcp
 
 核心 MCP 工具：`setup_agent_match`（一键代理建房/全员命名/返回直达与观战链接）、`list_rooms`、`get_room_detail`、`create_arena`、`start_match`、`join_match`、`rename_agent`、`set_agent_strategy`、`get_observation`、`send_action`（单帧推进并立即回传物理 `feedback` + 新 `observation`）、`play_autonomous_steps`（仅限纯 Agent 房）、`get_behavior_log`、`leave_match`。
 
+Agent 不需要靠猜来理解服务端怎么回应：服务端从 `GAME_CONFIG` 生成一份**实时反馈协议**（MCP 资源 `soccer://feedback-protocol`，或 `GET http://<HOST>:3001/feedback-protocol.md`），写明消息时间线、`ai_action` 每个字段、每个 `ai_action_feedback.outcome` 的含义与建议的下一步、蓄力与冷却数值、阶段门控和需要处理的服务端推送；`join_match` / `ai_joined` 的返回里同时带数值摘要 `rules`。
+
 ### 2. WebSocket 实时代码示例（TS / Python）
 
 ```bash
@@ -143,6 +147,15 @@ bun run ai:ts -- --url=ws://127.0.0.1:3001/ws --room=<ROOM_ID> --team=blue --slo
 # Python 3 外部 Agent 示例（pip install websockets）
 python3 ai-example/bot.py --url ws://127.0.0.1:3001/ws --room <ROOM_ID> --team red --slot 0 --name PyStriker
 ```
+
+### 3. 超级管理员（房间管理）
+
+大厅「局域网大厅」顶部有管理员栏：粘贴令牌 → 「开启」后可以列出全部房间并**结束比赛 / 移出成员（玩家、观战者、Agent）/ 解散房间**。
+
+- 令牌来源：设置环境变量 `KICKSTORM_ADMIN_TOKEN` 固定；未设置时每次启动随机生成并打印在服务端启动日志里。
+- REST：带请求头 `Authorization: Bearer <token>` 调 `GET /api/admin/check`、`POST /api/rooms/:id/end`、`POST /api/rooms/:id/kick`、`DELETE /api/rooms/:id`。
+- MCP：同样的请求头带上后，可调用 `admin_end_match`、`admin_kick_member`、`admin_delete_room`；stdio 桥接读取同一个环境变量。
+- 细节见 [docs/room-management.md 第 13 节](./docs/room-management.md#13-超级管理员令牌鉴权)。
 
 ## 系统架构
 
@@ -174,6 +187,8 @@ bun run build       # 构建生产前端至 client/dist
 - [x] 局域网物理网卡优先发现 + 1v1/2v2 混编 + 3 步建房向导 + 好友受邀落地页
 - [x] Streamable HTTP & stdio MCP + Agent Skill + 实时 3D 意图可视化与教练策略交互
 - [x] 浏览器原生 Web Speech API 连续语音操控与主教练喊话（快捷键 `V`）
+- [x] Agent 实时反馈协议（由 `GAME_CONFIG` 生成，MCP 资源 / HTTP / 入场返回三处一致）
+- [x] 超级管理员角色（令牌鉴权；结束比赛 / 移出成员 / 解散房间，REST 与 MCP 双入口 + 大厅管理员栏）
 - [ ] 可插拔本地端侧语音引擎（WebGPU Whisper / 本地 ASR WebSocket 桥接，离线超低延迟语音控制）
 - [ ] 比赛录像回放（30Hz Delta 帧导出与慢动作高光集锦）
 

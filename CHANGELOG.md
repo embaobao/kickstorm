@@ -9,10 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 - **Documentation**: `docs/agent-integration.md` (three integration paths, slot model, `setup_agent_match`, `send_action` outcomes, parity rules, error codes), `docs/room-management.md` (creation paths, team balancing, controller handover, spectators, start conditions, reconnect & recycling, REST quick reference), and `docs/STATUS.md` (module status, milestones, known limits, next steps). README gains a documentation index and links to the new pages.
 - **Tests**: `server/tests/charge-parity.test.ts` pins the anti-cheat charge rule: full power only after `shotMaxChargeSec` of held charge (frame 66 at 60Hz), and an uncharged one-frame shot is clamped well below full speed.
+- **Agent real-time feedback protocol**: `server/src/agentProtocol.ts` generates the Agent interaction protocol from `GAME_CONFIG` (message timeline, every `ai_action` field, every `ai_action_feedback.outcome` with its meaning and next step, charge/cooldown values, phase gating, server pushes, recommended loops). Served as MCP resource `soccer://feedback-protocol`, `GET /feedback-protocol.md`, and as a `rules` summary plus `protocolUri` on `join_match`, `setup_agent_match` and the WebSocket `ai_joined` reply. `ai_joined` and both MCP tools now return `rules`; MCP `initialize.instructions` points at the resource.
+- **Admin role**: token auth (`server/src/adminAuth.ts`, env `KICKSTORM_ADMIN_TOKEN`, random per start when unset) for `GET /api/admin/check`, `POST /api/rooms/:id/end`, `POST /api/rooms/:id/kick`, `DELETE /api/rooms/:id`, MCP tools `admin_end_match` / `admin_kick_member` / `admin_delete_room` (bearer passthrough in the stdio bridge), and a lobby admin bar (`client/src/adminPanel.ts`) to end matches, remove members and dissolve rooms. Screenshot `docs/screenshots/04-admin-bar.png`.
+- **Config**: `GAME_CONFIG.actions.instantShotChargeCap` and `minShotCharge` replace hard-coded `0.35` / `0.18` in `match.ts` and `aiBridge.ts`; the Agent input interval lives in `AI_MIN_INPUT_INTERVAL_MS`.
+- **Docs**: Skill gains the feedback-protocol and admin sections; `docs/agent-integration.md` §10–11; `docs/room-management.md` §13 and admin rows in the REST table; README navigation, protocol paragraph and admin section; STATUS and AGENTS updated.
 
 ### Fixed
 - Full-charge time was documented and described to Agents as `0.75s`; the server actually charges over `1.1s` (`GAME_CONFIG.actions.shotMaxChargeSec`, measured at frame 66 @ 60Hz). Corrected in README, Skill, MCP `send_action` tool description, in-game guide, `AGENTS.md`, and the new docs.
 - The in-game fair-play guide stated a `0.4s` cooldown for the 2v2 switch; the real value is `0.25s` (`GAME_CONFIG.player.switchCooldownSec`).
+- The lobby admin bar kept showing a member chip after that member was removed; it now reloads the expanded room's members after each admin action and on 「刷新」.
 
 ## [1.0.0] - 2026-12-04
 

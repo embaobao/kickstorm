@@ -827,6 +827,7 @@ kbd {
 }
 .tag-mcp { background: #ddd6fe; color: var(--ink); }
 .tag-skill { background: #bbf7d0; color: var(--ink); }
+.tag-proto { background: #fde68a; color: var(--ink); }
 .tag-ws { background: #bfdbfe; color: var(--ink); }
 
 .connect-body {
@@ -2151,6 +2152,140 @@ kbd {
 .touch-btn.t-pass { background: var(--blue); color: #ffffff; }
 .touch-btn.t-super { background: var(--gold); color: var(--ink); }
 .touch-btn.t-tackle { background: var(--emerald); color: #ffffff; }
+
+/* ==================== 超级管理员栏（仅大厅面板） ==================== */
+.admin-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: #fff7ed;
+  border: 2.5px solid var(--ink);
+  box-shadow: 0 3px 0 var(--ink);
+}
+
+.admin-bar-on {
+  background: #fef9c3;
+}
+
+.admin-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 900;
+}
+
+.admin-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.admin-state-off {
+  background: #e2e8f0;
+}
+
+.admin-state-on {
+  background: var(--emerald);
+  color: #ffffff;
+}
+
+.admin-bar input[type='password'] {
+  width: min(260px, 100%);
+  padding: 5px 9px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  outline: none;
+}
+
+.admin-bar input[type='password']:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.22);
+}
+
+.admin-count,
+.admin-empty {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-dim);
+}
+
+.admin-rooms {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.admin-room-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 2px solid var(--ink);
+}
+
+.admin-room-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.admin-room-name {
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.admin-room-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.admin-room-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.admin-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 2px dashed var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.admin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 5px 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid var(--ink);
+}
 
 /* ==================== 响应式适配 ==================== */
 @media (max-width: 960px) {
