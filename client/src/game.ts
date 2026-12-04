@@ -90,6 +90,8 @@ export class GameClientState {
     this.serverSnapshot = cloneSnapshot(snapshot);
     if (!this.renderSnapshot) {
       this.renderSnapshot = cloneSnapshot(snapshot);
+    } else {
+      this.syncRenderMetaFromServer();
     }
     this.reconcileLocalPlayer(snapshot.ackSeqs);
     this.processEvents(snapshot.events);
@@ -119,7 +121,38 @@ export class GameClientState {
     }
 
     this.reconcileLocalPlayer(delta.ackSeqs);
+    this.syncRenderMetaFromServer();
     this.processEvents(delta.events);
+  }
+
+  /** 立即同步非插值的权威比赛元数据与角色归属/名称，避免状态切换或等待室改名滞后一帧。 */
+  private syncRenderMetaFromServer(): void {
+    const srv = this.serverSnapshot;
+    const ren = this.renderSnapshot;
+    if (!srv || !ren) return;
+    ren.tick = srv.tick;
+    ren.serverTime = srv.serverTime;
+    ren.phase = srv.phase;
+    ren.phaseTimer = srv.phaseTimer;
+    ren.matchTimeRemaining = srv.matchTimeRemaining;
+    ren.half = srv.half;
+    ren.score = { ...srv.score };
+    ren.kickoffTeam = srv.kickoffTeam;
+    ren.penalty = srv.penalty ? { ...srv.penalty } : null;
+    if (ren.players.length !== srv.players.length) {
+      ren.players = srv.players.map((p) => ({ ...p }));
+    } else {
+      for (let i = 0; i < srv.players.length; i++) {
+        const sp = srv.players[i];
+        const rp = ren.players[i];
+        rp.label = sp.label;
+        rp.controller = sp.controller;
+        rp.ownerId = sp.ownerId;
+        rp.role = sp.role;
+        rp.team = sp.team;
+        rp.slot = sp.slot;
+      }
+    }
   }
 
   /**

@@ -14,7 +14,8 @@
     "build": "bun run --cwd client build",
     "typecheck": "tsc --noEmit",
     "test": "bun test server/tests",
-    "ai:ts": "bun run ai-example/bot.ts"
+    "ai:ts": "bun run ai-example/bot.ts",
+    "mcp": "bun run mcp/server.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.2.15",

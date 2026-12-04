@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { GAME_CONFIG, type TeamId } from '@lan-soccer/shared/config';
-import type { BallState, PlayerState, WorldSnapshot } from '@lan-soccer/shared/protocol';
+import type {
+  AgentTelemetry,
+  BallState,
+  PlayerState,
+  WorldSnapshot,
+} from '@lan-soccer/shared/protocol';
 
 interface PlayerRig {
   root: THREE.Group;
@@ -11,6 +16,7 @@ interface PlayerRig {
   rightArm: THREE.Mesh;
   stunHalo: THREE.Group;
   shadow: THREE.Mesh;
+  intentArrow: THREE.Group;
   labelSprite: THREE.Sprite;
   labelText: string;
   stridePhase: number;
@@ -35,7 +41,7 @@ interface SpectatorItem {
 }
 
 /**
- * 任天堂明快低多边形 3D 足球场景渲染器：
+ * 明快卡通低多边形 3D 足球场景渲染器：
  * - 阳光草坪条纹 + 完整球场白线 + 彩色球门网 + 观众看台 + 4 座灯柱 + 广告牌
  * - Q 版卡通球员（大头+球衣+短裤+门将手套+头顶名牌+动态摆臂/铲球/眩晕/庆祝动作）
  * - 地面控制光环、超级射门火焰尾迹、草屑/礼花粒子与电影感平滑跟拍相机
@@ -248,6 +254,7 @@ export class SoccerScene {
     snapshot: WorldSnapshot,
     controlledPlayerId: string | null,
     dt: number,
+    agentTelemetry?: ReadonlyMap<string, AgentTelemetry>,
   ): void {
     // 1. 更新足球与自转
     this.updateBallVisual(snapshot.ball, dt);
@@ -268,7 +275,7 @@ export class SoccerScene {
         rig = this.createPlayerRig(p);
         this.playerRigs.set(p.id, rig);
       }
-      this.updatePlayerRig(rig, p, dt);
+      this.updatePlayerRig(rig, p, dt, agentTelemetry?.get(p.id));
     }
 
     for (const [id, rig] of this.playerRigs.entries()) {
@@ -682,9 +689,26 @@ export class SoccerScene {
     shadow.position.y = 0.025;
     root.add(shadow);
 
+    // 外部 Agent 实时移动方向意图箭头（贴地高可见度，仅 external_ai 显示）
+    const intentArrow = new THREE.Group();
+    const arrowColor = p.team === 'red' ? '#FF5E57' : '#38BDF8';
+    const arrowMat = new THREE.MeshBasicMaterial({
+      color: arrowColor,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.06, 0.2), arrowMat);
+    shaft.position.set(1.25, 0.07, 0);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.52, 4), arrowMat);
+    tip.rotation.z = -Math.PI / 2;
+    tip.position.set(2.05, 0.07, 0);
+    intentArrow.add(shaft, tip);
+    intentArrow.visible = false;
+    root.add(intentArrow);
+
     // 头顶名牌精灵
-    const labelSprite = createNameplateSprite(p.label, p.team, p.controller);
-    labelSprite.position.set(0, 2.72, 0);
+    const labelSprite = createNameplateSprite(p.label, p.team, p.controller, undefined);
+    labelSprite.position.set(0, 2.76, 0);
     root.add(labelSprite);
 
     this.scene.add(root);
@@ -697,8 +721,9 @@ export class SoccerScene {
       rightArm,
       stunHalo,
       shadow,
+      intentArrow,
       labelSprite,
-      labelText: `${p.label}|${p.controller}`,
+      labelText: `${p.label}|${p.controller}||`,
       stridePhase: 0,
       team: p.team,
       role: p.role,
@@ -711,19 +736,39 @@ export class SoccerScene {
     rig.labelSprite.material.dispose();
   }
 
-  private updatePlayerRig(rig: PlayerRig, p: PlayerState, dt: number): void {
+  private updatePlayerRig(
+    rig: PlayerRig,
+    p: PlayerState,
+    dt: number,
+    telemetry?: AgentTelemetry,
+  ): void {
     rig.root.position.set(p.x, 0, p.z);
     // 服务端坐标 +X 朝右、+Z 朝前下，故 Three.js Y 轴旋转角为 -facing
     rig.bodyGroup.rotation.y = -p.facing;
 
-    const labelKey = `${p.label}|${p.controller}`;
+    if (p.controller === 'external_ai' && telemetry) {
+      const mag = Math.hypot(telemetry.moveX, telemetry.moveZ);
+      if (mag > 0.12) {
+        rig.intentArrow.visible = true;
+        rig.intentArrow.rotation.y = -Math.atan2(telemetry.moveZ, telemetry.moveX);
+        rig.intentArrow.scale.set(0.75 + Math.min(0.6, mag * 0.55), 1, 1);
+      } else {
+        rig.intentArrow.visible = false;
+      }
+    } else {
+      rig.intentArrow.visible = false;
+    }
+
+    const subLine = formatAgentSubline(p.controller, telemetry);
+    const sourceTag = telemetry ? telemetry.source : '';
+    const labelKey = `${p.label}|${p.controller}|${sourceTag}|${subLine}`;
     if (rig.labelText !== labelKey) {
       rig.labelText = labelKey;
       rig.root.remove(rig.labelSprite);
       rig.labelSprite.material.map?.dispose();
       rig.labelSprite.material.dispose();
-      rig.labelSprite = createNameplateSprite(p.label, p.team, p.controller);
-      rig.labelSprite.position.set(0, 2.72, 0);
+      rig.labelSprite = createNameplateSprite(p.label, p.team, p.controller, telemetry, subLine);
+      rig.labelSprite.position.set(0, subLine ? 3.06 : 2.76, 0);
       rig.root.add(rig.labelSprite);
     }
 
@@ -911,7 +956,7 @@ export class SoccerScene {
   }
 }
 
-/** 绘制高饱和任天堂风格草坪条纹 + 完整标准足球场白线。 */
+/** 绘制高饱和街机卡通草坪条纹 + 完整标准足球场白线。 */
 function createPitchTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 2048;
@@ -1013,7 +1058,7 @@ function createSoccerBallTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** 绘制彩色任天堂风格场边广告牌贴图。 */
+/** 绘制彩色活力球场边广告牌贴图。 */
 function createAdBoardTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
@@ -1021,8 +1066,8 @@ function createAdBoardTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const panels = [
-    { bg: '#FF3B30', fg: '#FFFFFF', text: '★ SUPER LAN CUP ★' },
-    { bg: '#FFD60A', fg: '#1B2541', text: '3D SOCCER ARENA' },
+    { bg: '#F43F5E', fg: '#FFFFFF', text: '★ PITCH PULSE 3D ★' },
+    { bg: '#FBBF24', fg: '#0F172A', text: 'LAN & AGENT ARENA' },
     { bg: '#007AFF', fg: '#FFFFFF', text: 'AI READY · 60HZ' },
     { bg: '#22C55E', fg: '#FFFFFF', text: 'PLAY TOGETHER!' },
   ];
@@ -1045,39 +1090,83 @@ function createAdBoardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** 创建球员头顶清晰卡通名牌。 */
+/** 将 Agent 实时动作与思考压缩为单行头顶字幕。 */
+function formatAgentSubline(
+  controller: PlayerState['controller'],
+  telemetry?: AgentTelemetry,
+): string {
+  if (controller !== 'external_ai' || !telemetry) return '';
+  const actMap: Record<string, string> = {
+    shoot: '⚽射门',
+    super_shot: '🔥大招',
+    pass: '🎯传球',
+    tackle: '🦶铲球',
+    sprint: '⚡冲刺',
+    none: '🏃跑位',
+  };
+  const act = actMap[telemetry.lastAction] ?? '🏃跑位';
+  if (telemetry.lastThought) {
+    return `${act}·${telemetry.lastThought.slice(0, 14)}`;
+  }
+  return `${act} (${telemetry.cmdRateHz}Hz)`;
+}
+
+/** 创建球员头顶清晰卡通名牌（外部 Agent 额外附带实时动作/意图字幕）。 */
 function createNameplateSprite(
   label: string,
   team: TeamId,
   controller: PlayerState['controller'],
+  telemetry?: AgentTelemetry,
+  subLine = '',
 ): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+  canvas.width = 384;
+  canvas.height = subLine ? 120 : 72;
   const ctx = canvas.getContext('2d')!;
 
-  const prefix = controller === 'external_ai' ? '🤖 ' : '';
-  const text = `${prefix}${label}`;
+  const srcBadge =
+    controller === 'external_ai'
+      ? telemetry?.source === 'mcp'
+        ? '[MCP] '
+        : telemetry?.source === 'ws'
+          ? '[WS] '
+          : '🤖 '
+      : '';
+  const text = `${srcBadge}${label}`;
 
   ctx.fillStyle = team === 'red' ? '#FF3B30' : '#007AFF';
   ctx.strokeStyle = '#1B2541';
-  ctx.lineWidth = 6;
+  ctx.lineWidth = 7;
 
   ctx.beginPath();
-  ctx.roundRect(14, 10, 228, 44, 22);
+  ctx.roundRect(16, 10, 352, 50, 25);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 24px system-ui, sans-serif';
+  ctx.font = '900 26px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text.slice(0, 12), 128, 33);
+  ctx.fillText(text.slice(0, 16), 192, 36);
+
+  if (subLine) {
+    ctx.fillStyle = 'rgba(27, 37, 65, 0.92)';
+    ctx.strokeStyle = '#FFD60A';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(24, 68, 336, 42, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFD60A';
+    ctx.font = '800 21px system-ui, sans-serif';
+    ctx.fillText(subLine.slice(0, 18), 192, 90);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.4, 0.6, 1);
+  sprite.scale.set(subLine ? 3.2 : 2.7, subLine ? 1.0 : 0.58, 1);
   return sprite;
 }

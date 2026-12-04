@@ -1,12 +1,15 @@
 import { GAME_CONFIG } from './config';
-import type { AiActionMessage, AiObservation } from './protocol';
+import type { AgentTacticalStyle, AiActionMessage, AiObservation } from './protocol';
 
 /**
  * 通用足球 AI 决策器：
  * - 后端内置 AI（单人对手、队友、门将）与外部 JS/TS AI 示例共用本函数，保证行为一致性。
  * - 纯函数、无状态副作用，输入 AiObservation，输出 AiActionMessage（不含 type 亦可）。
  */
-export function computeAiDecision(obs: AiObservation): AiActionMessage {
+export function computeAiDecision(
+  obs: AiObservation,
+  style: AgentTacticalStyle = 'balanced',
+): AiActionMessage {
   const { self, ball, teammates, opponents, attackGoalX, defendGoalX, phase } = obs;
 
   if (phase !== 'playing' && phase !== 'overtime' && phase !== 'penalty') {
@@ -32,6 +35,12 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
   // 1. 己方持球：判断射门、超级射门、传球或向球门推进
   if (self.hasBall) {
     const distToGoal = Math.hypot(attackGoalX - self.x, -self.z);
+    const shootRange =
+      style === 'attack'
+        ? GAME_CONFIG.ai.shootRange * 1.25
+        : style === 'defend'
+          ? GAME_CONFIG.ai.shootRange * 0.9
+          : GAME_CONFIG.ai.shootRange;
     // 计算瞄准角（偏向门将较远的一侧门角）
     const oppGk = opponents.find((o) => o.role === 'goalkeeper');
     const aimZ = oppGk && oppGk.z > 0 ? -GAME_CONFIG.field.goalWidth * 0.3 : GAME_CONFIG.field.goalWidth * 0.3;
@@ -39,7 +48,7 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
     const goalDirZ = aimZ - self.z;
 
     // 超级射门：能量满且进入半场射程
-    if (self.superReady && distToGoal < GAME_CONFIG.ai.shootRange * 1.35) {
+    if (self.superReady && distToGoal < shootRange * 1.35) {
       return {
         type: 'ai_action',
         moveX: goalDirX,
@@ -47,12 +56,13 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
         action: 'super_shot',
         targetX: goalDirX,
         targetZ: goalDirZ,
+        thought: `能量满格，瞄准${aimZ > 0 ? '右侧' : '左侧'}门角发动超级射门`,
       };
     }
 
     // 普通射门：进入有效射程
-    if (distToGoal < GAME_CONFIG.ai.shootRange) {
-      const charge = Math.min(1, Math.max(0.45, distToGoal / GAME_CONFIG.ai.shootRange));
+    if (distToGoal < shootRange) {
+      const charge = Math.min(1, Math.max(0.45, distToGoal / shootRange));
       return {
         type: 'ai_action',
         moveX: goalDirX,
@@ -61,12 +71,14 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
         charge,
         targetX: goalDirX,
         targetZ: goalDirZ,
+        thought: `距球门 ${distToGoal.toFixed(1)}m，蓄力 ${Math.round(charge * 100)}% 射门`,
       };
     }
 
     // 检查前方是否被对手紧逼，若是则优先寻找位置更优的非门将队友传球
     const nearestThreat = findNearest(self.x, self.z, opponents);
-    if (nearestThreat && nearestThreat.dist < 3.4) {
+    const passTriggerDist = style === 'pass_and_move' ? 6.5 : 3.4;
+    if (nearestThreat && nearestThreat.dist < passTriggerDist) {
       const openMate = teammates
         .filter((m) => m.role !== 'goalkeeper')
         .find((m) => (m.x - self.x) * attackDir > 1.5 && Math.hypot(m.x - self.x, m.z - self.z) < GAME_CONFIG.ai.passRange);
@@ -79,6 +91,7 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
           action: 'pass',
           targetX: openMate.x - self.x,
           targetZ: openMate.z - self.z,
+          thought: '发现前插空档队友，果断短传配合',
         };
       }
     }
@@ -96,6 +109,7 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
       moveX,
       moveZ,
       action: self.sprintReady && distToGoal > 11 ? 'sprint' : 'none',
+      thought: nearestThreat && nearestThreat.dist < 4.2 ? '横向变向晃过逼抢，继续突进' : '带球直插禁区寻找射门角度',
     };
   }
 
@@ -133,7 +147,8 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
 
     // 若对手持球且在铲球有效范围内，发起铲球抢断
     const oppHasBall = opponents.some((o) => o.hasBall);
-    if (oppHasBall && self.tackleReady && distToBall < GAME_CONFIG.ai.tackleRange) {
+    const tackleRange = style === 'press' ? GAME_CONFIG.ai.tackleRange * 1.15 : GAME_CONFIG.ai.tackleRange;
+    if (oppHasBall && self.tackleReady && distToBall < tackleRange) {
       return {
         type: 'ai_action',
         moveX: ball.x - self.x,
@@ -141,6 +156,20 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
         action: 'tackle',
         targetX: ball.x - self.x,
         targetZ: ball.z - self.z,
+        thought: `逼近持球对手 (${distToBall.toFixed(1)}m)，果断滑铲断球`,
+      };
+    }
+
+    // 防守型风格：球深入对手半场时主动回收中场卡线
+    if (style === 'defend' && Math.sign(ball.x) === Math.sign(attackGoalX) && Math.abs(ball.x) > 9) {
+      const guardX = defendGoalX * 0.42;
+      const guardZ = ball.z * 0.55;
+      return {
+        type: 'ai_action',
+        moveX: guardX - self.x,
+        moveZ: guardZ - self.z,
+        action: 'none',
+        thought: '回收中后场防线，封锁对手反击通道',
       };
     }
 
@@ -149,6 +178,7 @@ export function computeAiDecision(obs: AiObservation): AiActionMessage {
       moveX: dx,
       moveZ: dz,
       action: self.sprintReady && distToBall > 7.5 ? 'sprint' : 'none',
+      thought: oppHasBall ? '贴身压迫持球对手，封堵出球路线' : '预判落点冲刺争抢球权',
     };
   }
 

@@ -2,18 +2,7 @@
  * 一键启动开发脚本：并行运行服务端 (3001) 与 Vite 前端开发服务器 (5173)，
  * 并打印局域网可访问地址，退出时统一清理子进程。
  */
-import os from 'node:os';
-
-function getLanIps(): string[] {
-  const res: string[] = [];
-  for (const list of Object.values(os.networkInterfaces())) {
-    if (!list) continue;
-    for (const info of list) {
-      if (info.family === 'IPv4' && !info.internal) res.push(info.address);
-    }
-  }
-  return res.length > 0 ? res : ['127.0.0.1'];
-}
+import { getLocalLanAddresses } from '../server/src/lanDiscovery';
 
 const serverProc = Bun.spawn(['bun', '--watch', 'server/src/index.ts'], {
   stdout: 'inherit',
@@ -27,12 +16,14 @@ const clientProc = Bun.spawn(['bun', 'run', '--cwd', 'client', 'dev', '--', '--h
   stdin: 'inherit',
 });
 
-const ips = getLanIps();
+const ips = getLocalLanAddresses();
 console.log('===============================================');
 console.log('⚽ 局域网 3D 足球开发模式启动中...');
 for (const ip of ips) {
   console.log(`   前端大厅地址: http://${ip}:5173`);
   console.log(`   后端 WebSocket: ws://${ip}:3001/ws`);
+  console.log(`   对外 MCP 服务: http://${ip}:3001/mcp`);
+  console.log(`   Agent Skill:   http://${ip}:3001/skill/SKILL.md`);
 }
 console.log('===============================================');
 

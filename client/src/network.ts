@@ -1,5 +1,8 @@
 import type {
+  ActionKind,
+  AgentTacticalStyle,
   ClientMessage,
+  DelegateAgentOption,
   PlayerInputPayload,
   RoomConfig,
   ServerMessage,
@@ -19,6 +22,8 @@ export interface ServerInfoResponse {
   port: number;
   lanIps: string[];
   wsUrls: string[];
+  mcpUrls?: string[];
+  skillUrls?: string[];
   roomCount: number;
 }
 
@@ -155,12 +160,60 @@ export class NetworkClient {
     this.send({ type: 'list_rooms' });
   }
 
-  createRoom(nickname: string, config: Partial<RoomConfig>): void {
-    this.send({ type: 'create_room', nickname, config });
+  createRoom(
+    nickname: string,
+    config: Partial<RoomConfig>,
+    spectator = false,
+    delegateAgent?: DelegateAgentOption,
+  ): void {
+    this.send({ type: 'create_room', nickname, config, spectator, delegateAgent });
   }
 
-  joinRoom(roomId: string, nickname: string, team?: TeamId): void {
-    this.send({ type: 'join_room', roomId, nickname, team });
+  joinRoom(
+    roomId: string,
+    nickname: string,
+    team?: TeamId,
+    spectator = false,
+    delegateAgent?: DelegateAgentOption,
+  ): void {
+    this.send({ type: 'join_room', roomId, nickname, team, spectator, delegateAgent });
+  }
+
+  renameSlot(playerId: string, name: string): void {
+    this.send({ type: 'rename_slot', playerId, name });
+  }
+
+  setSpectator(spectator: boolean, team?: TeamId): void {
+    this.send({ type: 'set_spectator', spectator, team });
+  }
+
+  spawnDemoAgent(team: TeamId, slot: number, name: string, style: AgentTacticalStyle): void {
+    this.send({ type: 'spawn_demo_agent', team, slot, name, style });
+  }
+
+  fillDemoAgents(): void {
+    this.send({ type: 'fill_demo_agents' });
+  }
+
+  updateAgentStrategy(
+    playerId: string,
+    opts: {
+      style?: AgentTacticalStyle;
+      directive?: string;
+      immediateAction?: Exclude<ActionKind, 'none' | 'switch'>;
+    },
+  ): void {
+    this.send({
+      type: 'update_agent_strategy',
+      playerId,
+      style: opts.style,
+      directive: opts.directive,
+      immediateAction: opts.immediateAction,
+    });
+  }
+
+  kickSlotAgent(playerId: string): void {
+    this.send({ type: 'kick_slot_agent', playerId });
   }
 
   leaveRoom(): void {

@@ -55,6 +55,8 @@ export interface MatchState {
   /** 每个球员当前生效的持续移动输入 + 单次触发动作 */
   latestInputs: Map<string, PlayerInputPayload>;
   pendingActions: Map<string, PlayerInputPayload>;
+  /** 服务端权威射门蓄力时长（秒）：人类与外部 Agent 共用，防止 0ms 瞬发满力射门 */
+  chargeHeldSec: Map<string, number>;
   paused: boolean;
 }
 
@@ -138,6 +140,7 @@ export function createMatchState(config: RoomConfig): MatchState {
     kickImmunity: new Map(),
     latestInputs: new Map(),
     pendingActions: new Map(),
+    chargeHeldSec: new Map(),
     paused: false,
   };
 }
@@ -153,8 +156,10 @@ export function startMatchFlow(match: MatchState): void {
   match.paused = false;
   match.latestInputs.clear();
   match.pendingActions.clear();
+  match.chargeHeldSec.clear();
   for (const p of match.players) {
     p.superMeter = GAME_CONFIG.actions.superMax * 0.25;
+    p.chargeRatio = 0;
   }
   resetPositionsForKickoff(match, 'red');
   match.phase = 'countdown';
@@ -312,7 +317,21 @@ function stepActivePlay(match: MatchState, roomId: string, dt: number): void {
   for (const p of match.players) {
     const actInput = match.pendingActions.get(p.id);
     const moveInput = match.latestInputs.get(p.id) ?? IDLE_INPUT;
-    p.chargeRatio = moveInput.chargeRatio > 0 ? clamp(moveInput.chargeRatio, 0, 1) : 0;
+    const maxChargeSec = GAME_CONFIG.actions.shotMaxChargeSec;
+    const prevHeld = match.chargeHeldSec.get(p.id) ?? 0;
+    let nextHeld = prevHeld;
+    const isChargingNow =
+      p.stunTimer <= 0 &&
+      moveInput.chargeRatio > 0.05 &&
+      (!actInput || actInput.action !== 'shoot');
+    if (isChargingNow) {
+      nextHeld = Math.min(maxChargeSec, prevHeld + dt);
+    } else if (!actInput || actInput.action !== 'shoot') {
+      // 释放后提供短暂衰减窗口，兼顾网络抖动且防零蓄力瞬发满力
+      nextHeld = Math.max(0, prevHeld - dt * 2.5);
+    }
+    match.chargeHeldSec.set(p.id, nextHeld);
+    p.chargeRatio = clamp(nextHeld / maxChargeSec, 0, 1);
 
     if (actInput && p.stunTimer <= 0) {
       if (actInput.action === 'tackle') {
@@ -322,7 +341,17 @@ function stepActivePlay(match: MatchState, roomId: string, dt: number): void {
         actInput.action === 'pass' ||
         actInput.action === 'super_shot'
       ) {
-        performKick(world, p, actInput.action, actInput.chargeRatio, actInput.aimX, actInput.aimZ);
+        // 人类与 Agent 统一受服务端蓄力上限与真实朝向约束（禁止 aimX/aimZ 瞬狙与 0ms 满蓄力）
+        const serverCharged = clamp(nextHeld / maxChargeSec, 0, 1);
+        const fairCharge =
+          actInput.action === 'shoot'
+            ? clamp(Math.min(actInput.chargeRatio || 0.35, Math.max(0.35, serverCharged)), 0.18, 1)
+            : actInput.chargeRatio;
+        performKick(world, p, actInput.action, fairCharge);
+        if (actInput.action === 'shoot') {
+          match.chargeHeldSec.set(p.id, 0);
+          p.chargeRatio = 0;
+        }
       }
     }
   }
@@ -839,6 +868,7 @@ export function buildDelta(
         superMeter: p.superMeter,
         controller: p.controller,
         ownerId: p.ownerId,
+        label: p.label,
       });
       continue;
     }
@@ -861,6 +891,7 @@ export function buildDelta(
     if (Math.abs(p.superMeter - lp.superMeter) > 0.8) { d.superMeter = p.superMeter; dirty = true; }
     if (p.controller !== lp.controller) { d.controller = p.controller; dirty = true; }
     if (p.ownerId !== lp.ownerId) { d.ownerId = p.ownerId; dirty = true; }
+    if (p.label !== lp.label) { d.label = p.label; dirty = true; }
     if (dirty) players.push(d);
   }
 

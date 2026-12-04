@@ -1,8 +1,17 @@
-import { GAME_CONFIG, getRolesForMode, type MatchMode, type TeamId } from '@lan-soccer/shared/config';
+import { GAME_CONFIG, getRolesForMode, type MatchMode, type PlayerRole, type TeamId } from '@lan-soccer/shared/config';
 import type {
+  ActionKind,
+  AgentBehaviorEvent,
+  AgentSource,
+  AgentTacticalStyle,
+  AgentTelemetry,
+  AiActionFeedback,
   AiActionMessage,
+  AiActionOutcome,
   AiJoinMessage,
+  AiObservation,
   ClientMessage,
+  DelegateAgentOption,
   PlayerInputPayload,
   RoomConfig,
   RoomMemberInfo,
@@ -10,6 +19,7 @@ import type {
   ServerMessage,
 } from '@lan-soccer/shared/protocol';
 import { clamp } from '@lan-soccer/shared/physicsMath';
+import { computeAiDecision } from '@lan-soccer/shared/aiLogic';
 import {
   buildDelta,
   buildSnapshot,
@@ -25,6 +35,7 @@ import {
   type MatchState,
 } from './match';
 import { buildAiObservation, validateExternalAiAction } from './aiBridge';
+import { RoomTelemetryStore } from './agentTelemetry';
 
 export interface ClientSink {
   id: string;
@@ -38,8 +49,10 @@ interface HumanMember {
   ready: boolean;
   connected: boolean;
   reconnectToken: string;
-  controlledPlayerId: string;
+  controlledPlayerId: string | null;
+  isSpectator: boolean;
   lastAckSeq: number;
+  lastInputMs: number;
   lastSwitchMs: number;
   disconnectDeadlineMs: number | null;
 }
@@ -50,7 +63,10 @@ interface ExternalAiBinding {
   team: TeamId;
   slot: number;
   playerId: string;
+  source: AgentSource;
+  demoStyle?: AgentTacticalStyle;
   lastCmdMs: number;
+  lastSwitchMs: number;
   cmdSeq: number;
 }
 
@@ -60,21 +76,131 @@ interface Room {
   match: MatchState;
   humans: Map<string, HumanMember>;
   externalAis: Map<string, ExternalAiBinding>;
+  telemetry: RoomTelemetryStore;
   lastSent: LastSentState | null;
   ticksSinceBroadcast: number;
   ticksSinceKeyframe: number;
+  ticksSinceTelemetry: number;
+  ticksSinceDemoAi: number;
   createdAtMs: number;
   emptySinceMs: number | null;
 }
+
+export interface RoomDetail {
+  summary: RoomSummary;
+  config: RoomConfig;
+  members: RoomMemberInfo[];
+  slots: AgentTelemetry[];
+  recentBehavior: AgentBehaviorEvent[];
+}
+
+export interface SetupAgentRosterItem {
+  team: TeamId;
+  slot: number;
+  name?: string;
+  style?: AgentTacticalStyle;
+  control?: 'autonomous' | 'external';
+}
+
+export interface SetupAgentMatchOptions {
+  name?: string;
+  mode?: MatchMode;
+  durationSec?: number;
+  allowOvertime?: boolean;
+  allowPenalty?: boolean;
+  autoStart?: boolean;
+  roster?: SetupAgentRosterItem[];
+  slotRenames?: Array<{ playerId: string; name: string }>;
+}
+
+export interface SetupAgentMatchResult {
+  ok: true;
+  room: RoomSummary;
+  agents: Array<{
+    agentId: string;
+    playerId: string;
+    team: TeamId;
+    slot: number;
+    role: PlayerRole;
+    name: string;
+    control: 'autonomous' | 'external';
+    style?: AgentTacticalStyle;
+  }>;
+  detail: RoomDetail | null;
+}
+
+const STYLE_LABELS: Record<AgentTacticalStyle, string> = {
+  balanced: '均衡全能',
+  attack: '全力进攻',
+  defend: '稳守反击',
+  press: '高位逼抢',
+  pass_and_move: '传控配合',
+};
+
+function parseCoachDirective(directive: string): {
+  style?: AgentTacticalStyle;
+  immediateAction?: Exclude<ActionKind, 'none' | 'switch'>;
+} {
+  const text = directive.trim().toLowerCase();
+  if (!text) return {};
+  let style: AgentTacticalStyle | undefined;
+  let immediateAction: Exclude<ActionKind, 'none' | 'switch'> | undefined;
+
+  if (/大招|超级|必杀|super/.test(text)) immediateAction = 'super_shot';
+  else if (/射门|打门|起脚|shoot/.test(text)) immediateAction = 'shoot';
+  else if (/传球|横传|直塞|给队友|pass/.test(text)) immediateAction = 'pass';
+  else if (/铲球|滑铲|断球|抢断|tackle/.test(text)) immediateAction = 'tackle';
+  else if (/冲刺|加速|快跑|sprint/.test(text)) immediateAction = 'sprint';
+
+  if (/传控|配合|短传|pass_and_move/.test(text)) style = 'pass_and_move';
+  else if (/逼抢|压迫|疯抢|press/.test(text)) style = 'press';
+  else if (/防守|回防|稳守|死守|defend/.test(text)) style = 'defend';
+  else if (/进攻|猛攻|前压|强攻|attack/.test(text)) style = 'attack';
+  else if (/均衡|平衡|常规|balanced/.test(text)) style = 'balanced';
+
+  return { style, immediateAction };
+}
+
+export type VirtualAgentJoinResult =
+  | {
+      ok: true;
+      agentId: string;
+      roomId: string;
+      playerId: string;
+      team: TeamId;
+      slot: number;
+      role: PlayerRole;
+      name: string;
+      tickRateHz: number;
+      observation: AiObservation | null;
+    }
+  | { ok: false; code: string; message: string };
+
+export type VirtualAgentActionResult =
+  | {
+      ok: true;
+      playerId: string;
+      event: AgentBehaviorEvent | null;
+      feedback: AiActionFeedback;
+      observation: AiObservation | null;
+    }
+  | { ok: false; code: string; message: string; feedback?: AiActionFeedback };
 
 const FIXED_DT = 1 / GAME_CONFIG.network.physicsHz;
 const BROADCAST_EVERY = Math.max(
   1,
   Math.round(GAME_CONFIG.network.physicsHz / GAME_CONFIG.network.broadcastHz),
 );
+const TELEMETRY_EVERY = Math.max(1, Math.round(GAME_CONFIG.network.physicsHz / 10)); // 10Hz 遥测
+const DEMO_AI_EVERY = Math.max(1, Math.round(GAME_CONFIG.network.physicsHz / 20)); // 20Hz 演示 Agent
 
 function generateId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+}
+
+function sanitizeLabel(raw: unknown, fallback: string, maxLen = 18): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return (s || fallback).slice(0, maxLen);
 }
 
 function sanitizeRoomConfig(partial: Partial<RoomConfig> | undefined): RoomConfig {
@@ -97,9 +223,9 @@ function sanitizeRoomConfig(partial: Partial<RoomConfig> | undefined): RoomConfi
 
 /**
  * 房间与连接生命周期管理器：
- * - 统一管理人类玩家与外部 AI 连接
- * - 驱动 60Hz 权威物理仿真 + 30Hz 增量广播 + 定期关键帧
- * - 支持断线 30s 内重连恢复控制权、外部 AI 断线自动降级为内置 AI
+ * - 统一管理人类玩家、观战者与外部 AI（WS / MCP / 演示 Agent）连接
+ * - 驱动 60Hz 权威物理仿真 + 30Hz 增量广播 + 10Hz Agent 遥测 + 实时行为日志
+ * - 支持断线 30s 内重连恢复控制权、在线改名、Agent vs Agent 观战与外部 AI 断线降级
  */
 export class RoomManager {
   private readonly clients = new Map<string, ClientSink>();
@@ -144,36 +270,31 @@ export class RoomManager {
     // 外部 AI 断开：立即释放槽位并回退到内置 AI
     const extAi = room.externalAis.get(clientId);
     if (extAi) {
-      room.externalAis.delete(clientId);
-      this.clientRoom.delete(clientId);
-      setPlayerController(
-        room.match,
-        extAi.playerId,
-        'bot',
-        null,
-        this.defaultSlotLabel(extAi.team, extAi.slot, room.config.mode),
-      );
+      this.detachExternalAi(room, extAi, '外部 Agent 断开连接，已平滑降级为内置 AI 托管');
       this.broadcastRoomList();
       this.broadcastRoomUpdate(room);
+      this.broadcastSnapshotToRoom(room);
       this.updateRoomEmptyMarker(room, Date.now());
       return;
     }
 
-    // 人类玩家断开：大厅直接离房；比赛中保留 30s 重连窗口且暂时交由内置 AI 托管
+    // 人类玩家断开：大厅或观战者直接离房；比赛中保留 30s 重连窗口且暂时交由内置 AI 托管
     const human = room.humans.get(clientId);
     if (human) {
-      if (room.match.phase === 'lobby' || room.match.phase === 'finished') {
+      if (human.isSpectator || room.match.phase === 'lobby' || room.match.phase === 'finished') {
         this.removeHumanFromRoom(room, clientId);
       } else {
         human.connected = false;
         human.disconnectDeadlineMs = Date.now() + GAME_CONFIG.network.reconnectGraceMs;
-        setPlayerController(
-          room.match,
-          human.controlledPlayerId,
-          'bot',
-          null,
-          `${human.nickname}(托管)`,
-        );
+        if (human.controlledPlayerId) {
+          setPlayerController(
+            room.match,
+            human.controlledPlayerId,
+            'bot',
+            null,
+            `${human.nickname}(托管)`,
+          );
+        }
         this.broadcastRoomUpdate(room);
         this.updateRoomEmptyMarker(room, Date.now());
       }
@@ -187,48 +308,488 @@ export class RoomManager {
   listRooms(): RoomSummary[] {
     const list: RoomSummary[] = [];
     for (const room of this.rooms.values()) {
-      const maxHumans = room.config.isSinglePlayer ? 1 : room.config.mode === '2v2' ? 4 : 2;
-      let connectedHumans = 0;
-      for (const h of room.humans.values()) {
-        if (h.connected) connectedHumans++;
-      }
-      list.push({
-        roomId: room.roomId,
-        name: room.config.name,
-        mode: room.config.mode,
-        durationSec: room.config.durationSec,
-        phase: room.match.phase,
-        humanCount: connectedHumans,
-        maxHumans,
-        externalAiCount: room.externalAis.size,
-        isSinglePlayer: room.config.isSinglePlayer,
-        score: { ...room.match.score },
-      });
+      list.push(this.summarizeRoom(room));
     }
     return list;
   }
 
-  /** 通过 HTTP/测试快速创建一个空房（支持外部 AI 纯自动对战）。 */
+  getRoomDetail(roomId: string): RoomDetail | null {
+    const room = this.rooms.get(roomId);
+    if (!room) return null;
+    return {
+      summary: this.summarizeRoom(room),
+      config: room.config,
+      members: this.serializeMembers(room),
+      slots: room.telemetry.snapshot(room.match.players),
+      recentBehavior: room.telemetry.getRecentEvents(undefined, 60),
+    };
+  }
+
+  /** 通过 HTTP/MCP/测试快速创建一个空房（支持外部 AI 纯自动对战）。 */
   createHeadlessRoom(partial?: Partial<RoomConfig>, autoStart = false): RoomSummary | null {
     if (this.rooms.size >= GAME_CONFIG.network.maxRooms) return null;
     const config = sanitizeRoomConfig(partial);
-    const roomId = generateId('RM');
-    const room: Room = {
-      roomId,
-      config,
-      match: createMatchState(config),
-      humans: new Map(),
-      externalAis: new Map(),
-      lastSent: null,
-      ticksSinceBroadcast: 0,
-      ticksSinceKeyframe: 0,
-      createdAtMs: Date.now(),
-      emptySinceMs: null,
-    };
+    const room = this.createRoomObject(config);
     if (autoStart) startMatchFlow(room.match);
-    this.rooms.set(roomId, room);
+    this.rooms.set(room.roomId, room);
     this.broadcastRoomList();
-    return this.listRooms().find((r) => r.roomId === roomId) ?? null;
+    return this.summarizeRoom(room);
+  }
+
+  /**
+   * 代理帮人类一键开一局：创建 1v1/2v2 房间、按名单挂载全部 Agent（支持自主对战或 MCP 外控）与自定义角色名。
+   * 若未显式传 roster，自动为当前模式的所有前锋/策应位置分配带名字和战术风格的自主 Agent（1v1=2个，2v2=4个）。
+   */
+  setupAgentMatch(
+    opts: SetupAgentMatchOptions,
+  ): SetupAgentMatchResult | { ok: false; code: string; message: string } {
+    const mode: MatchMode = opts.mode === '2v2' ? '2v2' : '1v1';
+    const created = this.createHeadlessRoom(
+      {
+        name: opts.name || (mode === '2v2' ? '2v2 Agent 联赛' : 'Agent 明星对决'),
+        mode,
+        durationSec: opts.durationSec ?? 120,
+        allowOvertime: opts.allowOvertime ?? true,
+        allowPenalty: opts.allowPenalty ?? true,
+        isSinglePlayer: false,
+      },
+      false,
+    );
+    if (!created) {
+      return { ok: false, code: 'ROOM_LIMIT', message: '已达到最大房间数上限' };
+    }
+
+    const defaultRoster: SetupAgentRosterItem[] =
+      mode === '2v2'
+        ? [
+            { team: 'red', slot: 0, name: '火焰前锋', style: 'attack', control: 'autonomous' },
+            { team: 'red', slot: 1, name: '烈日策应', style: 'pass_and_move', control: 'autonomous' },
+            { team: 'blue', slot: 0, name: '蓝电射手', style: 'attack', control: 'autonomous' },
+            { team: 'blue', slot: 1, name: '铁壁拦截', style: 'press', control: 'autonomous' },
+          ]
+        : [
+            { team: 'red', slot: 0, name: '红焰核心', style: 'attack', control: 'autonomous' },
+            { team: 'blue', slot: 0, name: '蓝影铁卫', style: 'balanced', control: 'autonomous' },
+          ];
+
+    const roster = opts.roster && opts.roster.length > 0 ? opts.roster : defaultRoster;
+    const agents: SetupAgentMatchResult['agents'] = [];
+
+    for (const item of roster) {
+      const control = item.control === 'external' ? 'external' : 'autonomous';
+      const style: AgentTacticalStyle = item.style ?? 'balanced';
+      const joined = this.registerVirtualAgent({
+        roomId: created.roomId,
+        team: item.team === 'blue' ? 'blue' : 'red',
+        slot: item.slot,
+        name: item.name,
+        source: control === 'external' ? 'mcp' : 'demo',
+        demoStyle: control === 'autonomous' ? style : undefined,
+      });
+      if (joined.ok) {
+        agents.push({
+          agentId: joined.agentId,
+          playerId: joined.playerId,
+          team: joined.team,
+          slot: joined.slot,
+          role: joined.role,
+          name: joined.name,
+          control,
+          style: control === 'autonomous' ? style : undefined,
+        });
+      }
+    }
+
+    if (opts.slotRenames) {
+      for (const rn of opts.slotRenames) {
+        if (rn.playerId && rn.name) {
+          this.renameSlot(created.roomId, rn.playerId, rn.name);
+        }
+      }
+    }
+
+    if (opts.autoStart !== false) {
+      this.startRoomMatch(created.roomId);
+    }
+
+    const detail = this.getRoomDetail(created.roomId);
+    return {
+      ok: true,
+      room: detail?.summary ?? created,
+      agents,
+      detail,
+    };
+  }
+
+  /**
+   * 人类玩家/教练实时交互调整 Agent 战术策略，或下达临场即时指令（立刻射门/传球/铲球/大招/冲刺）。
+   * 若目标槽位是服务端自主 Agent（demo），立即切换战术风格并执行动作；
+   * 若目标槽位是外部 WS Agent，立即推送 `agent_coach_order` 并在行为面板显示教练指令。
+   */
+  updateAgentStrategy(
+    roomId: string,
+    playerId: string,
+    opts: {
+      style?: AgentTacticalStyle;
+      directive?: string;
+      immediateAction?: Exclude<ActionKind, 'none' | 'switch'>;
+    },
+    coachName = '教练',
+  ): { ok: boolean; style?: AgentTacticalStyle; immediateAction?: string; message?: string } {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, message: `房间 ${roomId} 不存在` };
+    const player = room.match.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, message: `槽位 ${playerId} 不存在` };
+
+    const parsed = parseCoachDirective(opts.directive ?? '');
+    const nextStyle = opts.style ?? parsed.style;
+    const nextImmediate = opts.immediateAction ?? parsed.immediateAction;
+    const cleanDirective = typeof opts.directive === 'string' ? opts.directive.trim().slice(0, 80) : '';
+
+    let binding: ExternalAiBinding | undefined = player.ownerId
+      ? room.externalAis.get(player.ownerId)
+      : undefined;
+    if (!binding && player.controller === 'bot') {
+      const spawned = this.registerVirtualAgent({
+        roomId,
+        team: player.team,
+        slot: player.slot,
+        name: player.label,
+        source: 'demo',
+        demoStyle: nextStyle ?? 'balanced',
+      });
+      if (spawned.ok) {
+        binding = room.externalAis.get(spawned.agentId);
+      }
+    }
+    if (!binding) {
+      return { ok: false, message: `槽位 ${playerId} 当前由人类玩家操控，无法下达 Agent 战术` };
+    }
+
+    if (nextStyle) {
+      if (binding.source === 'demo') {
+        binding.demoStyle = nextStyle;
+      }
+      room.telemetry.setSlotStyle(playerId, nextStyle);
+    }
+
+    const summaryParts: string[] = [];
+    if (cleanDirective) summaryParts.push(`「${cleanDirective}」`);
+    if (nextStyle) summaryParts.push(`战术→${STYLE_LABELS[nextStyle]}`);
+    if (nextImmediate) summaryParts.push(`执行 ${nextImmediate}`);
+    const thought = `${coachName}指令: ${summaryParts.join(' · ') || '战术更新'}`;
+
+    if (nextImmediate && binding.source === 'demo') {
+      const obs = buildAiObservation(room.match, room.roomId, playerId);
+      if (obs) {
+        const base = computeAiDecision(obs, binding.demoStyle ?? 'balanced');
+        const aimX = obs.attackGoalX - obs.self.x;
+        const aimZ = -obs.self.z * 0.4;
+        const override: AiActionMessage = {
+          type: 'ai_action',
+          moveX: base.moveX,
+          moveZ: base.moveZ,
+          action: nextImmediate,
+          charge: nextImmediate === 'shoot' ? 0.85 : undefined,
+          targetX: nextImmediate === 'shoot' || nextImmediate === 'super_shot' ? aimX : base.targetX,
+          targetZ: nextImmediate === 'shoot' || nextImmediate === 'super_shot' ? aimZ : base.targetZ,
+          thought,
+        };
+        binding.lastCmdMs = 0;
+        this.submitVirtualAgentAction(binding.clientId, override);
+      }
+    } else {
+      const ev = room.telemetry.recordLifecycle(room.match, playerId, 'rename', binding.source, thought);
+      if (ev) this.broadcastBehaviorEvent(room, ev);
+    }
+
+    const wsSink = this.clients.get(binding.clientId);
+    if (wsSink) {
+      wsSink.send({
+        type: 'agent_coach_order',
+        roomId,
+        playerId,
+        style: nextStyle,
+        directive: cleanDirective || thought,
+        immediateAction: nextImmediate,
+        from: coachName,
+      });
+    }
+
+    this.broadcastTelemetryToRoom(room);
+    return { ok: true, style: binding.demoStyle ?? nextStyle, immediateAction: nextImmediate };
+  }
+
+  /** 启动或重开指定房间的比赛（供 HTTP/MCP 使用）。 */
+  startRoomMatch(roomId: string): { ok: boolean; message: string; phase?: string } {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, message: `房间 ${roomId} 不存在` };
+    startMatchFlow(room.match);
+    this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
+    this.broadcastRoomList();
+    return { ok: true, message: '比赛已开始', phase: room.match.phase };
+  }
+
+  /** 通过 MCP / HTTP 注册一个虚拟外部 Agent（无需独立 WebSocket）。 */
+  registerVirtualAgent(opts: {
+    roomId: string;
+    team: TeamId;
+    slot: number;
+    name?: string;
+    source?: AgentSource;
+    demoStyle?: AgentTacticalStyle;
+  }): VirtualAgentJoinResult {
+    const room = this.rooms.get(opts.roomId);
+    if (!room) return { ok: false, code: 'ROOM_NOT_FOUND', message: `房间 ${opts.roomId} 不存在` };
+
+    const agentId = generateId(opts.source === 'mcp' ? 'MCP' : opts.source === 'demo' ? 'DEMO' : 'AI');
+    const check = this.bindExternalAi(room, agentId, {
+      type: 'join_as_ai',
+      roomId: opts.roomId,
+      team: opts.team,
+      slot: opts.slot,
+      name: opts.name,
+      source: opts.source ?? 'mcp',
+    }, opts.demoStyle);
+
+    if (!check.ok) return check;
+    const obs = buildAiObservation(room.match, room.roomId, check.playerId);
+    return {
+      ok: true,
+      agentId,
+      roomId: room.roomId,
+      playerId: check.playerId,
+      team: check.team,
+      slot: check.slot,
+      role: check.role,
+      name: check.name,
+      tickRateHz: GAME_CONFIG.network.broadcastHz,
+      observation: obs,
+    };
+  }
+
+  /** 通过 MCP / HTTP 为已注册的虚拟 Agent 提交一步操作指令。 */
+  submitVirtualAgentAction(agentId: string, msg: AiActionMessage): VirtualAgentActionResult {
+    const room = this.getRoomForClient(agentId);
+    if (!room) return { ok: false, code: 'NOT_IN_ROOM', message: `Agent 会话 ${agentId} 不在任何房间中` };
+    const binding = room.externalAis.get(agentId);
+    if (!binding) return { ok: false, code: 'NOT_AI_CLIENT', message: `未找到外部 Agent ${agentId}` };
+
+    const nowMs = Date.now();
+    const res = this.executeAiAction(room, binding, msg, nowMs);
+    if (!res.ok) {
+      return { ok: false, code: res.code, message: res.message, feedback: res.feedback };
+    }
+    this.broadcastTelemetryToRoom(room, nowMs);
+
+    return {
+      ok: true,
+      playerId: binding.playerId,
+      event: res.event,
+      feedback: res.feedback,
+      observation: buildAiObservation(room.match, room.roomId, binding.playerId),
+    };
+  }
+
+  /** 为 MCP 大模型 Agent 连续执行若干战术微步（20Hz），在进球/球权切换/结束时提前返回。 */
+  async runAutonomousSteps(
+    agentId: string,
+    steps: number,
+    style: AgentTacticalStyle,
+    customThought?: string,
+  ): Promise<{
+    ok: boolean;
+    message?: string;
+    executedSteps: number;
+    stopReason: string;
+    actionsSummary: Record<string, number>;
+    observation: AiObservation | null;
+  }> {
+    const clampedSteps = clamp(Math.round(steps), 1, 30);
+    const summary: Record<string, number> = {};
+    let executed = 0;
+    let stopReason = 'completed';
+
+    const room = this.getRoomForClient(agentId);
+    if (!room) {
+      return {
+        ok: false,
+        message: `Agent 会话 ${agentId} 不存在`,
+        executedSteps: 0,
+        stopReason: 'not_found',
+        actionsSummary: summary,
+        observation: null,
+      };
+    }
+    const binding = room.externalAis.get(agentId);
+    if (!binding) {
+      return {
+        ok: false,
+        message: `Agent ${agentId} 未绑定槽位`,
+        executedSteps: 0,
+        stopReason: 'not_bound',
+        actionsSummary: summary,
+        observation: null,
+      };
+    }
+    const hasActiveHuman = [...room.humans.values()].some((h) => !h.isSpectator && h.connected);
+    if (hasActiveHuman) {
+      return {
+        ok: false,
+        message:
+          '对局中有真人参赛，禁止使用服务端批量托管连招（防外挂）；请使用 get_observation + send_action 与人类同频公平操作',
+        executedSteps: 0,
+        stopReason: 'human_in_match',
+        actionsSummary: summary,
+        observation: buildAiObservation(room.match, room.roomId, binding.playerId),
+      };
+    }
+
+    const initialScoreRed = room.match.score.red;
+    const initialScoreBlue = room.match.score.blue;
+    const initialHasBall =
+      room.match.players.find((p) => p.id === binding.playerId)?.hasBall ?? false;
+
+    for (let i = 0; i < clampedSteps; i++) {
+      // 如果房间或绑定在等待期间被移除则立刻退出
+      if (!this.rooms.has(room.roomId) || !room.externalAis.has(agentId)) {
+        stopReason = 'disconnected';
+        break;
+      }
+      const obs = buildAiObservation(room.match, room.roomId, binding.playerId);
+      if (!obs) {
+        stopReason = 'no_observation';
+        break;
+      }
+      const decision = computeAiDecision(obs, style);
+      if (customThought) {
+        decision.thought = i === 0 ? customThought : `${customThought} · ${decision.thought ?? ''}`.slice(0, 80);
+      }
+
+      const res = this.submitVirtualAgentAction(agentId, decision);
+      if (res.ok) {
+        executed++;
+        const actKey = decision.action ?? 'none';
+        summary[actKey] = (summary[actKey] ?? 0) + 1;
+      }
+
+      await Bun.sleep(50);
+
+      if (
+        room.match.score.red !== initialScoreRed ||
+        room.match.score.blue !== initialScoreBlue
+      ) {
+        stopReason = 'goal_scored';
+        break;
+      }
+      if (room.match.phase === 'finished') {
+        stopReason = 'match_finished';
+        break;
+      }
+      const curHasBall =
+        room.match.players.find((p) => p.id === binding.playerId)?.hasBall ?? false;
+      if (i >= 2 && curHasBall !== initialHasBall) {
+        stopReason = curHasBall ? 'gained_possession' : 'lost_possession';
+        break;
+      }
+    }
+
+    return {
+      ok: true,
+      executedSteps: executed,
+      stopReason,
+      actionsSummary: summary,
+      observation: buildAiObservation(room.match, room.roomId, binding.playerId),
+    };
+  }
+
+  getAgentObservation(agentId: string): AiObservation | null {
+    const room = this.getRoomForClient(agentId);
+    if (!room) return null;
+    const binding = room.externalAis.get(agentId);
+    if (!binding) return null;
+    return buildAiObservation(room.match, room.roomId, binding.playerId);
+  }
+
+  renameAgentByClient(clientId: string, rawName: string): { ok: boolean; name?: string; message?: string } {
+    const room = this.getRoomForClient(clientId);
+    if (!room) return { ok: false, message: '当前不在任何房间中' };
+    const binding = room.externalAis.get(clientId);
+    if (!binding) return { ok: false, message: '未绑定外部 Agent 槽位' };
+    return this.renameSlot(room.roomId, binding.playerId, rawName, binding.source);
+  }
+
+  renameSlot(
+    roomId: string,
+    playerId: string,
+    rawName: string,
+    sourceOverride?: AgentSource,
+    protectHuman = false,
+  ): { ok: boolean; name?: string; message?: string } {
+    const room = this.rooms.get(roomId);
+    if (!room) return { ok: false, message: `房间 ${roomId} 不存在` };
+    const player = room.match.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, message: `槽位 ${playerId} 不存在` };
+    if (protectHuman && player.controller === 'human') {
+      return { ok: false, message: `槽位 ${playerId} 正由人类玩家操控，外部 Agent 无权改名` };
+    }
+
+    const clean = sanitizeLabel(rawName, player.label, 18);
+    const oldName = player.label;
+    player.label = clean;
+
+    let source: AgentSource = sourceOverride ?? 'builtin';
+    if (player.ownerId) {
+      const ext = room.externalAis.get(player.ownerId);
+      if (ext) {
+        ext.name = clean;
+        source = ext.source;
+      }
+      const hum = room.humans.get(player.ownerId);
+      if (hum) hum.nickname = clean;
+    }
+
+    const ev = room.telemetry.recordLifecycle(
+      room.match,
+      playerId,
+      'rename',
+      source,
+      `名称已从「${oldName}」修改为「${clean}」`,
+    );
+    if (ev) this.broadcastBehaviorEvent(room, ev);
+    this.broadcastRoomUpdate(room);
+    this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
+    return { ok: true, name: clean };
+  }
+
+  getRoomBehaviorLog(
+    roomId: string,
+    playerId?: string,
+    limit = 50,
+  ): { telemetry: AgentTelemetry[]; events: AgentBehaviorEvent[] } | null {
+    const room = this.rooms.get(roomId);
+    if (!room) return null;
+    return {
+      telemetry: room.telemetry.snapshot(room.match.players),
+      events: room.telemetry.getRecentEvents(playerId, limit),
+    };
+  }
+
+  removeVirtualAgent(agentId: string): { ok: boolean; message: string } {
+    const room = this.getRoomForClient(agentId);
+    if (!room) return { ok: false, message: `Agent ${agentId} 不存在` };
+    const binding = room.externalAis.get(agentId);
+    if (!binding) return { ok: false, message: `Agent ${agentId} 未绑定槽位` };
+
+    this.detachExternalAi(room, binding, '外部 Agent 主动退出，已交回内置 AI 托管');
+    this.broadcastRoomUpdate(room);
+    this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
+    this.broadcastRoomList();
+    this.updateRoomEmptyMarker(room, Date.now());
+    return { ok: true, message: `已断开 ${binding.playerId} (${binding.name})` };
   }
 
   handleMessage(clientId: string, msg: ClientMessage): void {
@@ -245,11 +806,24 @@ export class RoomManager {
         return;
 
       case 'create_room':
-        this.handleCreateRoom(sink, msg.nickname, msg.config);
+        this.handleCreateRoom(
+          sink,
+          msg.nickname,
+          msg.config,
+          msg.spectator === true,
+          msg.delegateAgent,
+        );
         return;
 
       case 'join_room':
-        this.handleJoinRoom(sink, msg.roomId, msg.nickname, msg.team);
+        this.handleJoinRoom(
+          sink,
+          msg.roomId,
+          msg.nickname,
+          msg.team,
+          msg.spectator === true,
+          msg.delegateAgent,
+        );
         return;
 
       case 'reconnect':
@@ -278,6 +852,34 @@ export class RoomManager {
 
       case 'player_input':
         this.handleHumanInput(clientId, msg.input);
+        return;
+
+      case 'rename_slot':
+        this.handleRenameSlotMessage(sink, msg.playerId, msg.name);
+        return;
+
+      case 'rename_ai':
+        this.handleRenameAiMessage(sink, msg.name);
+        return;
+
+      case 'set_spectator':
+        this.handleSetSpectator(sink, msg.spectator === true, msg.team);
+        return;
+
+      case 'spawn_demo_agent':
+        this.handleSpawnDemoAgent(sink, msg.team, msg.slot, msg.name, msg.style);
+        return;
+
+      case 'fill_demo_agents':
+        this.handleFillDemoAgents(sink);
+        return;
+
+      case 'kick_slot_agent':
+        this.handleKickSlotAgent(sink, msg.playerId);
+        return;
+
+      case 'update_agent_strategy':
+        this.handleUpdateAgentStrategy(sink, msg.playerId, msg.style, msg.directive, msg.immediateAction);
         return;
 
       case 'join_as_ai':
@@ -312,20 +914,95 @@ export class RoomManager {
         continue;
       }
 
+      // 驱动演示外部 Agent（按 20Hz 执行策略并产出实时行为流）
+      room.ticksSinceDemoAi++;
+      if (room.ticksSinceDemoAi >= DEMO_AI_EVERY) {
+        room.ticksSinceDemoAi = 0;
+        this.stepDemoAgents(room, nowMs);
+      }
+
       stepMatch(room.match, room.roomId, dt);
 
       room.ticksSinceBroadcast++;
       room.ticksSinceKeyframe++;
+      room.ticksSinceTelemetry++;
 
       if (room.ticksSinceBroadcast >= BROADCAST_EVERY) {
         room.ticksSinceBroadcast = 0;
         this.broadcastRoomState(room);
         this.pushExternalAiObservations(room);
       }
+
+      if (room.ticksSinceTelemetry >= TELEMETRY_EVERY) {
+        room.ticksSinceTelemetry = 0;
+        this.broadcastTelemetryToRoom(room, nowMs);
+      }
     }
   }
 
-  private handleCreateRoom(sink: ClientSink, nickname: string, partial: Partial<RoomConfig>): void {
+  private stepDemoAgents(room: Room, nowMs: number): void {
+    if (
+      room.match.phase !== 'playing' &&
+      room.match.phase !== 'overtime' &&
+      room.match.phase !== 'penalty'
+    ) {
+      return;
+    }
+    for (const binding of room.externalAis.values()) {
+      if (binding.source !== 'demo') continue;
+      const obs = buildAiObservation(room.match, room.roomId, binding.playerId);
+      if (!obs) continue;
+      const decision = computeAiDecision(obs, binding.demoStyle ?? 'balanced');
+      const res = validateExternalAiAction(decision, nowMs, binding.lastCmdMs, ++binding.cmdSeq);
+      if (!res.ok) continue;
+      binding.lastCmdMs = nowMs;
+      submitPlayerInput(room.match, binding.playerId, res.input);
+      const ev = room.telemetry.recordAction({
+        match: room.match,
+        playerId: binding.playerId,
+        source: 'demo',
+        moveX: res.input.moveX,
+        moveZ: res.input.moveZ,
+        action: res.input.action,
+        charge: res.input.action === 'shoot' ? res.input.chargeRatio : undefined,
+        targetX: res.input.aimX,
+        targetZ: res.input.aimZ,
+        thought: res.thought,
+        accepted: true,
+        nowMs,
+      });
+      if (ev) this.broadcastBehaviorEvent(room, ev);
+    }
+  }
+
+  private createRoomObject(config: RoomConfig): Room {
+    const match = createMatchState(config);
+    const telemetry = new RoomTelemetryStore();
+    telemetry.initSlots(match.players);
+    return {
+      roomId: generateId('RM'),
+      config,
+      match,
+      humans: new Map(),
+      externalAis: new Map(),
+      telemetry,
+      lastSent: null,
+      ticksSinceBroadcast: 0,
+      ticksSinceKeyframe: 0,
+      ticksSinceTelemetry: 0,
+      ticksSinceDemoAi: 0,
+      createdAtMs: Date.now(),
+      emptySinceMs: null,
+    };
+  }
+
+  private handleCreateRoom(
+    sink: ClientSink,
+    nickname: string,
+    partial: Partial<RoomConfig>,
+    spectator = false,
+    delegateAgent?: DelegateAgentOption,
+  ): void {
     if (this.rooms.size >= GAME_CONFIG.network.maxRooms) {
       sink.send({ type: 'error', code: 'ROOM_LIMIT', message: '已达到最大房间数上限' });
       return;
@@ -333,26 +1010,36 @@ export class RoomManager {
     this.handleLeaveRoom(sink.id);
 
     const config = sanitizeRoomConfig(partial);
-    const roomId = generateId('RM');
-    const room: Room = {
-      roomId,
-      config,
-      match: createMatchState(config),
-      humans: new Map(),
-      externalAis: new Map(),
-      lastSent: null,
-      ticksSinceBroadcast: 0,
-      ticksSinceKeyframe: 0,
-      createdAtMs: Date.now(),
-      emptySinceMs: null,
-    };
-    this.rooms.set(roomId, room);
+    const room = this.createRoomObject(config);
+    this.rooms.set(room.roomId, room);
 
-    const joined = this.assignHumanToRoom(room, sink, nickname, 'red');
+    const wantsSpectator = (spectator || Boolean(delegateAgent)) && !config.isSinglePlayer;
+    const joined = wantsSpectator
+      ? this.assignSpectatorToRoom(room, sink, nickname)
+      : this.assignHumanToRoom(room, sink, nickname, 'red');
+
     if (!joined) {
-      this.rooms.delete(roomId);
+      this.rooms.delete(room.roomId);
       sink.send({ type: 'error', code: 'JOIN_FAILED', message: '创建房间分配席位失败' });
       return;
+    }
+
+    // 若用户选择「让 Agent 替我玩」，立刻替他绑定一个可实时策略交互的代理 Agent
+    let delegatedPlayerId: string | null = null;
+    if (delegateAgent && !config.isSinglePlayer) {
+      const team: TeamId = delegateAgent.team === 'blue' ? 'blue' : 'red';
+      const slot = this.findOpenAgentSlot(room, team, delegateAgent.slot);
+      if (slot !== null) {
+        const spawned = this.registerVirtualAgent({
+          roomId: room.roomId,
+          team,
+          slot,
+          name: delegateAgent.name || `${sanitizeLabel(nickname, '玩家', 10)}的Agent`,
+          source: 'demo',
+          demoStyle: delegateAgent.style ?? 'attack',
+        });
+        if (spawned.ok) delegatedPlayerId = spawned.playerId;
+      }
     }
 
     // 单人模式建房后立即开赛
@@ -361,11 +1048,18 @@ export class RoomManager {
       startMatchFlow(room.match);
     }
 
-    this.sendRoomJoined(room, sink, joined);
+    this.sendRoomJoined(room, sink, joined, delegatedPlayerId);
     this.broadcastRoomList();
   }
 
-  private handleJoinRoom(sink: ClientSink, roomId: string, nickname: string, preferredTeam?: TeamId): void {
+  private handleJoinRoom(
+    sink: ClientSink,
+    roomId: string,
+    nickname: string,
+    preferredTeam?: TeamId,
+    spectator = false,
+    delegateAgent?: DelegateAgentOption,
+  ): void {
     const room = this.rooms.get(roomId);
     if (!room) {
       sink.send({ type: 'error', code: 'ROOM_NOT_FOUND', message: `房间 ${roomId} 不存在` });
@@ -377,13 +1071,38 @@ export class RoomManager {
     }
 
     this.handleLeaveRoom(sink.id);
-    const member = this.assignHumanToRoom(room, sink, nickname, preferredTeam);
+    const wantsSpectator = spectator || Boolean(delegateAgent);
+    const member = wantsSpectator
+      ? this.assignSpectatorToRoom(room, sink, nickname)
+      : this.assignHumanToRoom(room, sink, nickname, preferredTeam) ??
+        this.assignSpectatorToRoom(room, sink, nickname);
+
     if (!member) {
-      sink.send({ type: 'error', code: 'ROOM_FULL', message: '房间人满，无可用非门将席位' });
+      sink.send({ type: 'error', code: 'ROOM_FULL', message: '房间人满，无法加入' });
       return;
     }
 
-    this.sendRoomJoined(room, sink, member);
+    let delegatedPlayerId: string | null = null;
+    if (delegateAgent) {
+      const team: TeamId =
+        delegateAgent.team === 'red' || delegateAgent.team === 'blue'
+          ? delegateAgent.team
+          : preferredTeam ?? this.pickBalancedAgentTeam(room);
+      const slot = this.findOpenAgentSlot(room, team, delegateAgent.slot);
+      if (slot !== null) {
+        const spawned = this.registerVirtualAgent({
+          roomId: room.roomId,
+          team,
+          slot,
+          name: delegateAgent.name || `${sanitizeLabel(nickname, '玩家', 10)}的Agent`,
+          source: 'demo',
+          demoStyle: delegateAgent.style ?? 'balanced',
+        });
+        if (spawned.ok) delegatedPlayerId = spawned.playerId;
+      }
+    }
+
+    this.sendRoomJoined(room, sink, member, delegatedPlayerId);
     this.broadcastRoomUpdate(room);
     this.broadcastRoomList();
   }
@@ -409,7 +1128,6 @@ export class RoomManager {
       return;
     }
 
-    // 迁移 member 到新 clientId
     room.humans.delete(foundOldId);
     this.clientRoom.delete(foundOldId);
     member.clientId = sink.id;
@@ -419,7 +1137,9 @@ export class RoomManager {
     this.clientRoom.set(sink.id, room.roomId);
     room.emptySinceMs = null;
 
-    setPlayerController(room.match, member.controlledPlayerId, 'human', sink.id, member.nickname);
+    if (member.controlledPlayerId && !member.isSpectator) {
+      setPlayerController(room.match, member.controlledPlayerId, 'human', sink.id, member.nickname);
+    }
     this.sendRoomJoined(room, sink, member);
     this.broadcastRoomUpdate(room);
   }
@@ -449,11 +1169,10 @@ export class RoomManager {
     human.ready = ready;
     this.broadcastRoomUpdate(room);
 
-    // 若所有人已准备且至少有 1 位玩家（或双人模式 >= 2），允许自动准备提示但不强制跳过房主开赛；
-    // 若满员且全员就绪则直接自动开球
+    const activeHumans = [...room.humans.values()].filter((h) => !h.isSpectator);
     const maxHumans = room.config.mode === '2v2' ? 4 : 2;
-    const allReady = room.humans.size > 0 && [...room.humans.values()].every((h) => h.ready);
-    if (room.match.phase === 'lobby' && allReady && room.humans.size >= maxHumans) {
+    const allReady = activeHumans.length > 0 && activeHumans.every((h) => h.ready);
+    if (room.match.phase === 'lobby' && allReady && activeHumans.length >= maxHumans) {
       startMatchFlow(room.match);
       this.broadcastSnapshotToRoom(room);
       this.broadcastRoomList();
@@ -466,6 +1185,7 @@ export class RoomManager {
     if (room.match.phase !== 'lobby' && room.match.phase !== 'finished') return;
     startMatchFlow(room.match);
     this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
     this.broadcastRoomList();
   }
 
@@ -474,6 +1194,7 @@ export class RoomManager {
     if (!room) return;
     startMatchFlow(room.match);
     this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
     this.broadcastRoomList();
   }
 
@@ -484,12 +1205,173 @@ export class RoomManager {
     this.broadcastSnapshotToRoom(room);
   }
 
+  private handleRenameSlotMessage(sink: ClientSink, playerId: string, name: string): void {
+    const room = this.getRoomForClient(sink.id);
+    if (!room) return;
+    const res = this.renameSlot(room.roomId, playerId, name);
+    if (!res.ok) {
+      sink.send({ type: 'error', code: 'RENAME_FAILED', message: res.message ?? '改名失败' });
+    }
+  }
+
+  private handleRenameAiMessage(sink: ClientSink, name: string): void {
+    const res = this.renameAgentByClient(sink.id, name);
+    if (!res.ok) {
+      sink.send({ type: 'error', code: 'RENAME_FAILED', message: res.message ?? '改名失败' });
+    }
+  }
+
+  private handleSetSpectator(sink: ClientSink, spectator: boolean, preferredTeam?: TeamId): void {
+    const room = this.getRoomForClient(sink.id);
+    if (!room || room.config.isSinglePlayer) return;
+    const human = room.humans.get(sink.id);
+    if (!human) return;
+
+    if (spectator) {
+      if (human.isSpectator) return;
+      if (human.controlledPlayerId) {
+        const slot = Number(human.controlledPlayerId.split('_')[1] ?? 0);
+        setPlayerController(
+          room.match,
+          human.controlledPlayerId,
+          'bot',
+          null,
+          this.defaultSlotLabel(human.team, slot, room.config.mode),
+        );
+      }
+      human.controlledPlayerId = null;
+      human.isSpectator = true;
+      human.ready = true;
+    } else {
+      if (!human.isSpectator) return;
+      const slotPlayer = this.findOpenHumanSlot(room, preferredTeam);
+      if (!slotPlayer) {
+        sink.send({ type: 'error', code: 'NO_FREE_SLOT', message: '没有空闲的非门将球员槽位' });
+        return;
+      }
+      if (slotPlayer.controller === 'external_ai' && slotPlayer.ownerId) {
+        const ext = room.externalAis.get(slotPlayer.ownerId);
+        if (ext) {
+          this.detachExternalAi(room, ext, '人类玩家接管了该槽位');
+          this.clients.get(ext.clientId)?.send({ type: 'room_left', reason: '该位置已由人类玩家接管' });
+        }
+      }
+      human.isSpectator = false;
+      human.team = slotPlayer.team;
+      human.controlledPlayerId = slotPlayer.id;
+      setPlayerController(room.match, slotPlayer.id, 'human', sink.id, human.nickname);
+    }
+
+    this.sendRoomJoined(room, sink, human);
+    this.broadcastRoomUpdate(room);
+    this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
+  }
+
+  private handleSpawnDemoAgent(
+    sink: ClientSink,
+    team: TeamId,
+    slot: number,
+    name?: string,
+    style?: AgentTacticalStyle,
+  ): void {
+    const room = this.getRoomForClient(sink.id);
+    if (!room) return;
+    const res = this.registerVirtualAgent({
+      roomId: room.roomId,
+      team,
+      slot,
+      name: name || (team === 'red' ? `红翼Agent-${slot + 1}` : `蓝雷Agent-${slot + 1}`),
+      source: 'demo',
+      demoStyle: style ?? (team === 'red' ? 'attack' : 'balanced'),
+    });
+    if (!res.ok) {
+      sink.send({ type: 'error', code: res.code, message: res.message });
+    }
+  }
+
+  private handleFillDemoAgents(sink: ClientSink): void {
+    const room = this.getRoomForClient(sink.id);
+    if (!room) return;
+    const presets: Array<{ team: TeamId; slot: number; name: string; style: AgentTacticalStyle }> =
+      room.config.mode === '2v2'
+        ? [
+            { team: 'red', slot: 0, name: '火焰前锋', style: 'attack' },
+            { team: 'red', slot: 1, name: '烈日策应', style: 'pass_and_move' },
+            { team: 'blue', slot: 0, name: '蓝电射手', style: 'attack' },
+            { team: 'blue', slot: 1, name: '铁壁拦截', style: 'press' },
+          ]
+        : [
+            { team: 'red', slot: 0, name: '红焰核心', style: 'attack' },
+            { team: 'blue', slot: 0, name: '蓝影铁卫', style: 'balanced' },
+          ];
+
+    for (const p of presets) {
+      const target = room.match.players.find((pl) => pl.id === `${p.team}_${p.slot}`);
+      if (target && target.controller === 'bot') {
+        this.registerVirtualAgent({
+          roomId: room.roomId,
+          team: p.team,
+          slot: p.slot,
+          name: p.name,
+          source: 'demo',
+          demoStyle: p.style,
+        });
+      }
+    }
+  }
+
+  private handleUpdateAgentStrategy(
+    sink: ClientSink,
+    playerId: string,
+    style?: AgentTacticalStyle,
+    directive?: string,
+    immediateAction?: Exclude<ActionKind, 'none' | 'switch'>,
+  ): void {
+    const room = this.getRoomForClient(sink.id);
+    if (!room) return;
+    const coach = room.humans.get(sink.id)?.nickname ?? '教练';
+    const res = this.updateAgentStrategy(
+      room.roomId,
+      playerId,
+      { style, directive, immediateAction },
+      coach,
+    );
+    if (!res.ok) {
+      sink.send({ type: 'error', code: 'STRATEGY_FAILED', message: res.message ?? '战术下达失败' });
+    }
+  }
+
+  private handleKickSlotAgent(sink: ClientSink, playerId: string): void {
+    const room = this.getRoomForClient(sink.id);
+    if (!room) return;
+    const player = room.match.players.find((p) => p.id === playerId);
+    if (!player || player.controller !== 'external_ai' || !player.ownerId) return;
+    const ext = room.externalAis.get(player.ownerId);
+    if (!ext) return;
+
+    this.detachExternalAi(room, ext, '已被房主移出槽位，恢复为内置 AI');
+    this.clients.get(ext.clientId)?.send({ type: 'room_left', reason: '已被房主移出槽位' });
+    this.broadcastRoomUpdate(room);
+    this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
+    this.broadcastRoomList();
+  }
+
   private handleHumanInput(clientId: string, input: PlayerInputPayload): void {
     if (!input || typeof input !== 'object') return;
     const room = this.getRoomForClient(clientId);
     if (!room) return;
     const human = room.humans.get(clientId);
-    if (!human) return;
+    if (!human || human.isSpectator || !human.controlledPlayerId) return;
+
+    // 与外部 Agent 共用 60Hz 指令频率上限与禁 aimX/aimZ 瞬狙规则，保证双端权限完全对称
+    const nowMs = Date.now();
+    const minIntervalMs = Math.floor(1000 / GAME_CONFIG.network.aiMaxCmdHz) - 4;
+    if (human.lastInputMs > 0 && nowMs - human.lastInputMs < minIntervalMs && input.action === 'none') {
+      return;
+    }
+    human.lastInputMs = nowMs;
 
     const seq = typeof input.seq === 'number' && Number.isFinite(input.seq) ? input.seq : 0;
     const safeInput: PlayerInputPayload = {
@@ -510,13 +1392,10 @@ export class RoomManager {
         input.action === 'switch'
           ? input.action
           : 'none',
-      aimX: typeof input.aimX === 'number' && Number.isFinite(input.aimX) ? input.aimX : undefined,
-      aimZ: typeof input.aimZ === 'number' && Number.isFinite(input.aimZ) ? input.aimZ : undefined,
     };
 
     human.lastAckSeq = Math.max(human.lastAckSeq, safeInput.seq);
 
-    // 切换控制队友（2v2 且本队有未被人占用的队友时）
     if (safeInput.action === 'switch') {
       const now = Date.now();
       if (now - human.lastSwitchMs >= GAME_CONFIG.player.switchCooldownSec * 1000) {
@@ -555,81 +1434,140 @@ export class RoomManager {
       return;
     }
 
-    const roles = getRolesForMode(room.config.mode);
-    if (msg.team !== 'red' && msg.team !== 'blue') {
-      sink.send({ type: 'error', code: 'INVALID_TEAM', message: 'team 必须为 red 或 blue' });
-      return;
-    }
-    if (!Number.isInteger(msg.slot) || msg.slot < 0 || msg.slot >= roles.length) {
-      sink.send({
-        type: 'error',
-        code: 'INVALID_SLOT',
-        message: `slot 必须在 0..${roles.length - 1} 之间`,
-      });
-      return;
-    }
-
-    const playerId = `${msg.team}_${msg.slot}`;
-    const targetPlayer = room.match.players.find((p) => p.id === playerId);
-    if (!targetPlayer) {
-      sink.send({ type: 'error', code: 'SLOT_NOT_FOUND', message: `找不到槽位 ${playerId}` });
-      return;
-    }
-    if (targetPlayer.controller === 'human') {
-      sink.send({ type: 'error', code: 'SLOT_OCCUPIED_BY_HUMAN', message: `槽位 ${playerId} 已被人类玩家占用` });
-      return;
-    }
-    if ([...room.humans.values()].some((h) => h.controlledPlayerId === playerId)) {
-      sink.send({
-        type: 'error',
-        code: 'SLOT_RESERVED_BY_HUMAN',
-        message: `槽位 ${playerId} 正处于断线重连保护期`,
-      });
-      return;
-    }
-    if (targetPlayer.controller === 'external_ai' && targetPlayer.ownerId !== sink.id) {
-      sink.send({ type: 'error', code: 'SLOT_OCCUPIED_BY_AI', message: `槽位 ${playerId} 已被其他外部 AI 占用` });
-      return;
-    }
-
-    // 清理该连接此前绑定的房间
     const prevRoomId = this.clientRoom.get(sink.id);
     if (prevRoomId && prevRoomId !== room.roomId) {
       this.unregisterClient(sink.id);
       this.clients.set(sink.id, sink);
     }
 
-    const rawAiName = typeof msg.name === 'string' ? msg.name.trim() : '';
-    const aiName = (rawAiName || `AI-${msg.team.toUpperCase()}${msg.slot}`).slice(0, 18);
-    room.externalAis.set(sink.id, {
-      clientId: sink.id,
-      name: aiName,
-      team: msg.team,
-      slot: msg.slot,
-      playerId,
-      lastCmdMs: 0,
-      cmdSeq: 0,
+    const res = this.bindExternalAi(room, sink.id, {
+      ...msg,
+      source: msg.source ?? 'ws',
     });
-    this.clientRoom.set(sink.id, room.roomId);
-    room.emptySinceMs = null;
-
-    setPlayerController(room.match, playerId, 'external_ai', sink.id, aiName);
+    if (!res.ok) {
+      sink.send({ type: 'error', code: res.code, message: res.message });
+      return;
+    }
 
     sink.send({
       type: 'ai_joined',
       roomId: room.roomId,
+      playerId: res.playerId,
+      team: res.team,
+      slot: res.slot,
+      role: res.role,
+      tickRateHz: GAME_CONFIG.network.broadcastHz,
+    });
+
+    const firstObs = buildAiObservation(room.match, room.roomId, res.playerId);
+    if (firstObs) sink.send(firstObs);
+  }
+
+  private bindExternalAi(
+    room: Room,
+    clientId: string,
+    msg: AiJoinMessage,
+    demoStyle?: AgentTacticalStyle,
+  ):
+    | { ok: true; playerId: string; team: TeamId; slot: number; role: PlayerRole; name: string }
+    | { ok: false; code: string; message: string } {
+    const roles = getRolesForMode(room.config.mode);
+    if (msg.team !== 'red' && msg.team !== 'blue') {
+      return { ok: false, code: 'INVALID_TEAM', message: 'team 必须为 red 或 blue' };
+    }
+    if (!Number.isInteger(msg.slot) || msg.slot < 0 || msg.slot >= roles.length) {
+      return { ok: false, code: 'INVALID_SLOT', message: `slot 必须在 0..${roles.length - 1} 之间` };
+    }
+
+    const playerId = `${msg.team}_${msg.slot}`;
+    const targetPlayer = room.match.players.find((p) => p.id === playerId);
+    if (!targetPlayer) {
+      return { ok: false, code: 'SLOT_NOT_FOUND', message: `找不到槽位 ${playerId}` };
+    }
+    if (targetPlayer.role === 'goalkeeper') {
+      return {
+        ok: false,
+        code: 'GOALKEEPER_RESERVED',
+        message: `槽位 ${playerId} 为门将，双方门将由对称内置 AI 公平守护，人类与外部 Agent 均仅可操控非门将位置`,
+      };
+    }
+    if (targetPlayer.controller === 'human') {
+      return { ok: false, code: 'SLOT_OCCUPIED_BY_HUMAN', message: `槽位 ${playerId} 已被人类玩家占用` };
+    }
+    if ([...room.humans.values()].some((h) => h.controlledPlayerId === playerId)) {
+      return {
+        ok: false,
+        code: 'SLOT_RESERVED_BY_HUMAN',
+        message: `槽位 ${playerId} 正处于断线重连保护期`,
+      };
+    }
+    if (targetPlayer.controller === 'external_ai' && targetPlayer.ownerId !== clientId) {
+      return { ok: false, code: 'SLOT_OCCUPIED_BY_AI', message: `槽位 ${playerId} 已被其他外部 AI 占用` };
+    }
+
+    const source: AgentSource = msg.source ?? 'ws';
+    const aiName = sanitizeLabel(msg.name, `AI-${msg.team.toUpperCase()}${msg.slot}`, 18);
+
+    room.externalAis.set(clientId, {
+      clientId,
+      name: aiName,
+      team: msg.team,
+      slot: msg.slot,
+      playerId,
+      source,
+      demoStyle,
+      lastCmdMs: 0,
+      lastSwitchMs: 0,
+      cmdSeq: 0,
+    });
+    this.clientRoom.set(clientId, room.roomId);
+    room.emptySinceMs = null;
+
+    setPlayerController(room.match, playerId, 'external_ai', clientId, aiName);
+    room.telemetry.setSlotStyle(playerId, demoStyle);
+    const ev = room.telemetry.recordLifecycle(
+      room.match,
+      playerId,
+      'join',
+      source,
+      `通过 ${source.toUpperCase()} 接入 ${msg.team === 'red' ? '红队' : '蓝队'} #${msg.slot} (${targetPlayer.role})`,
+    );
+    if (ev) this.broadcastBehaviorEvent(room, ev);
+
+    this.broadcastRoomUpdate(room);
+    this.broadcastSnapshotToRoom(room);
+    this.broadcastTelemetryToRoom(room);
+    this.broadcastRoomList();
+
+    return {
+      ok: true,
       playerId,
       team: msg.team,
       slot: msg.slot,
       role: targetPlayer.role,
-      tickRateHz: GAME_CONFIG.network.broadcastHz,
-    });
+      name: aiName,
+    };
+  }
 
-    const firstObs = buildAiObservation(room.match, room.roomId, playerId);
-    if (firstObs) sink.send(firstObs);
-
-    this.broadcastRoomUpdate(room);
-    this.broadcastRoomList();
+  private detachExternalAi(room: Room, extAi: ExternalAiBinding, reason: string): void {
+    room.externalAis.delete(extAi.clientId);
+    this.clientRoom.delete(extAi.clientId);
+    const ev = room.telemetry.recordLifecycle(
+      room.match,
+      extAi.playerId,
+      'leave',
+      extAi.source,
+      reason,
+    );
+    if (ev) this.broadcastBehaviorEvent(room, ev);
+    setPlayerController(
+      room.match,
+      extAi.playerId,
+      'bot',
+      null,
+      this.defaultSlotLabel(extAi.team, extAi.slot, room.config.mode),
+    );
+    room.telemetry.setSlotSource(extAi.playerId, 'builtin');
   }
 
   private handleAiAction(sink: ClientSink, msg: AiActionMessage): void {
@@ -645,15 +1583,312 @@ export class RoomManager {
     }
 
     const nowMs = Date.now();
-    const res = validateExternalAiAction(msg, nowMs, binding.lastCmdMs, ++binding.cmdSeq);
+    const res = this.executeAiAction(room, binding, msg, nowMs);
     if (!res.ok) {
-      // 限流仅返回轻量提示，不中断连接
+      sink.send(res.feedback);
       sink.send({ type: 'error', code: res.code, message: res.message });
       return;
     }
 
+    // 当 Agent 携带 seq 或执行关键战术动作时，零延迟回传物理反馈（无需等下一帧广播）
+    if (msg.seq !== undefined || (msg.action && msg.action !== 'none')) {
+      sink.send(res.feedback);
+    }
+  }
+
+  private buildAiFeedback(
+    room: Room,
+    playerId: string,
+    seq: number | undefined,
+    accepted: boolean,
+    outcome: AiActionOutcome,
+    detail: string | undefined,
+    nowMs: number,
+  ): AiActionFeedback {
+    const p = room.match.players.find((pl) => pl.id === playerId);
+    const b = room.match.ball;
+    return {
+      type: 'ai_action_feedback',
+      roomId: room.roomId,
+      playerId,
+      seq,
+      accepted,
+      outcome,
+      detail,
+      tick: room.match.tick,
+      serverTime: nowMs,
+      cooldowns: {
+        sprintCooldown: Number((p?.sprintCooldown ?? 0).toFixed(2)),
+        tackleCooldown: Number((p?.tackleCooldown ?? 0).toFixed(2)),
+        stunTimer: Number((p?.stunTimer ?? 0).toFixed(2)),
+        superMeter: Math.round(p?.superMeter ?? 0),
+        superReady: (p?.superMeter ?? 0) >= GAME_CONFIG.actions.superMax,
+      },
+      self: {
+        x: Number((p?.x ?? 0).toFixed(3)),
+        z: Number((p?.z ?? 0).toFixed(3)),
+        vx: Number((p?.vx ?? 0).toFixed(3)),
+        vz: Number((p?.vz ?? 0).toFixed(3)),
+        facing: Number((p?.facing ?? 0).toFixed(3)),
+        hasBall: b.ownerId === playerId,
+        chargeRatio: Number((p?.chargeRatio ?? 0).toFixed(2)),
+      },
+      ball: {
+        x: Number(b.x.toFixed(3)),
+        y: Number(b.y.toFixed(3)),
+        z: Number(b.z.toFixed(3)),
+        vx: Number(b.vx.toFixed(3)),
+        vy: Number(b.vy.toFixed(3)),
+        vz: Number(b.vz.toFixed(3)),
+        ownerId: b.ownerId,
+      },
+    };
+  }
+
+  private executeAiAction(
+    room: Room,
+    binding: ExternalAiBinding,
+    msg: AiActionMessage,
+    nowMs: number,
+  ):
+    | { ok: true; event: AgentBehaviorEvent | null; feedback: AiActionFeedback }
+    | { ok: false; code: string; message: string; feedback: AiActionFeedback } {
+    const seq = typeof msg.seq === 'number' && Number.isFinite(msg.seq) ? msg.seq : undefined;
+    const res = validateExternalAiAction(msg, nowMs, binding.lastCmdMs, ++binding.cmdSeq);
+    if (!res.ok) {
+      const ev = room.telemetry.recordAction({
+        match: room.match,
+        playerId: binding.playerId,
+        source: binding.source,
+        moveX: typeof msg.moveX === 'number' ? msg.moveX : 0,
+        moveZ: typeof msg.moveZ === 'number' ? msg.moveZ : 0,
+        action: msg.action ?? 'none',
+        thought: typeof msg.thought === 'string' ? msg.thought : undefined,
+        accepted: false,
+        rejectReason: `${res.code}: ${res.message}`,
+        nowMs,
+      });
+      if (ev) this.broadcastBehaviorEvent(room, ev);
+      const feedback = this.buildAiFeedback(
+        room,
+        binding.playerId,
+        seq,
+        false,
+        'rejected',
+        `${res.code}: ${res.message}`,
+        nowMs,
+      );
+      return { ok: false, code: res.code, message: res.message, feedback };
+    }
+
     binding.lastCmdMs = nowMs;
+
+    // 2v2 切人能力：与人类按 Tab 切人完全一致，支持 Agent 在己方非门将空位之间快速切换
+    if (res.input.action === 'switch') {
+      let outcome: AiActionOutcome = 'on_cooldown';
+      let detail = '切人冷却中或没有可切换队友';
+      if (nowMs - binding.lastSwitchMs >= GAME_CONFIG.player.switchCooldownSec * 1000) {
+        const next = pickSwitchTarget(room.match, binding.team, binding.playerId, binding.clientId);
+        if (next && next.controller === 'bot') {
+          const oldId = binding.playerId;
+          const oldSlot = binding.slot;
+          setPlayerController(
+            room.match,
+            oldId,
+            'bot',
+            null,
+            this.defaultSlotLabel(binding.team, oldSlot, room.config.mode),
+          );
+          room.telemetry.setSlotSource(oldId, 'builtin');
+
+          binding.playerId = next.id;
+          binding.slot = next.slot;
+          binding.lastSwitchMs = nowMs;
+          setPlayerController(room.match, next.id, 'external_ai', binding.clientId, binding.name);
+          room.telemetry.setSlotSource(next.id, binding.source);
+          room.telemetry.setSlotStyle(next.id, binding.demoStyle);
+          this.broadcastSnapshotToRoom(room);
+          outcome = 'switched';
+          detail = `已从 ${oldId} 切换控制至 ${next.id}`;
+        }
+      }
+      const ev = room.telemetry.recordAction({
+        match: room.match,
+        playerId: binding.playerId,
+        source: binding.source,
+        moveX: res.input.moveX,
+        moveZ: res.input.moveZ,
+        action: 'switch',
+        thought: res.thought ?? detail,
+        accepted: outcome === 'switched',
+        rejectReason: outcome === 'switched' ? undefined : detail,
+        nowMs,
+      });
+      if (ev) this.broadcastBehaviorEvent(room, ev);
+      const feedback = this.buildAiFeedback(
+        room,
+        binding.playerId,
+        seq,
+        true,
+        outcome,
+        detail,
+        nowMs,
+      );
+      return { ok: true, event: ev, feedback };
+    }
+
+    // 评估当前物理前提条件，给外部 Agent 毫秒级明确反馈（不用猜为什么没踢出去）
+    const player = room.match.players.find((pl) => pl.id === binding.playerId);
+    const activePhase =
+      room.match.phase === 'playing' ||
+      room.match.phase === 'overtime' ||
+      room.match.phase === 'penalty';
+    let outcome: AiActionOutcome =
+      res.input.action === 'none'
+        ? res.input.chargeRatio > 0.05
+          ? 'charging'
+          : 'moved'
+        : 'executed';
+    let detail: string | undefined;
+    if (!activePhase) {
+      outcome = 'phase_blocked';
+      detail = `当前处于 ${room.match.phase} 阶段，等待开球或恢复比赛`;
+    } else if (player) {
+      const hasBall = room.match.ball.ownerId === player.id;
+      if (player.stunTimer > 0) {
+        outcome = 'stunned';
+        detail = `被铲球眩晕中，剩余 ${player.stunTimer.toFixed(2)}s`;
+      } else if ((res.input.action === 'shoot' || res.input.action === 'pass') && !hasBall) {
+        outcome = 'no_ball';
+        detail = '当前未持球，靠近足球自动吸球后再射门/传球';
+      } else if (res.input.action === 'super_shot') {
+        if (!hasBall) {
+          outcome = 'no_ball';
+          detail = '超级射门需持球触发';
+        } else if (player.superMeter < GAME_CONFIG.actions.superMax) {
+          outcome = 'insufficient_super';
+          detail = `超级能量不足 (${Math.round(player.superMeter)}/100)`;
+        }
+      } else if (res.input.action === 'tackle' && player.tackleCooldown > 0) {
+        outcome = 'on_cooldown';
+        detail = `铲球冷却中，剩余 ${player.tackleCooldown.toFixed(2)}s`;
+      } else if (res.input.sprint && player.sprintCooldown > 0 && player.sprintTimer <= 0) {
+        if (res.input.action === 'sprint') {
+          outcome = 'on_cooldown';
+          detail = `冲刺冷却中，剩余 ${player.sprintCooldown.toFixed(2)}s`;
+        }
+      }
+    }
+
     submitPlayerInput(room.match, binding.playerId, res.input);
+    const ev = room.telemetry.recordAction({
+      match: room.match,
+      playerId: binding.playerId,
+      source: binding.source,
+      moveX: res.input.moveX,
+      moveZ: res.input.moveZ,
+      action: res.input.action,
+      charge: res.input.action === 'shoot' ? res.input.chargeRatio : undefined,
+      targetX: res.input.aimX,
+      targetZ: res.input.aimZ,
+      thought: res.thought,
+      accepted: true,
+      nowMs,
+    });
+    if (ev) this.broadcastBehaviorEvent(room, ev);
+    const feedback = this.buildAiFeedback(
+      room,
+      binding.playerId,
+      seq,
+      true,
+      outcome,
+      detail,
+      nowMs,
+    );
+    return { ok: true, event: ev, feedback };
+  }
+
+  private assignSpectatorToRoom(room: Room, sink: ClientSink, nickname: string): HumanMember {
+    const cleanName = sanitizeLabel(nickname, `观战_${sink.id.slice(-3)}`, 16);
+    const member: HumanMember = {
+      clientId: sink.id,
+      nickname: cleanName,
+      team: 'red',
+      ready: true,
+      connected: true,
+      reconnectToken: generateId('TOK'),
+      controlledPlayerId: null,
+      isSpectator: true,
+      lastAckSeq: 0,
+      lastInputMs: 0,
+      lastSwitchMs: 0,
+      disconnectDeadlineMs: null,
+    };
+    room.humans.set(sink.id, member);
+    this.clientRoom.set(sink.id, room.roomId);
+    room.emptySinceMs = null;
+    return member;
+  }
+
+  private findOpenHumanSlot(room: Room, preferredTeam?: TeamId) {
+    const reservedIds = new Set<string>();
+    for (const h of room.humans.values()) {
+      if (h.controlledPlayerId) reservedIds.add(h.controlledPlayerId);
+    }
+
+    const redHumans = [...room.humans.values()].filter((h) => !h.isSpectator && h.team === 'red').length;
+    const blueHumans = [...room.humans.values()].filter((h) => !h.isSpectator && h.team === 'blue').length;
+    const perTeamMax = room.config.mode === '2v2' ? 2 : 1;
+
+    let chosenTeam: TeamId;
+    if (preferredTeam === 'red' && redHumans < perTeamMax) {
+      chosenTeam = 'red';
+    } else if (preferredTeam === 'blue' && blueHumans < perTeamMax) {
+      chosenTeam = 'blue';
+    } else if (redHumans <= blueHumans && redHumans < perTeamMax) {
+      chosenTeam = 'red';
+    } else if (blueHumans < perTeamMax) {
+      chosenTeam = 'blue';
+    } else {
+      return null;
+    }
+
+    // 优先分配内置 bot 空位，避免 2v2 人机混编时误顶掉已接入的 Agent
+    const candidates = room.match.players.filter(
+      (p) =>
+        p.team === chosenTeam &&
+        p.role !== 'goalkeeper' &&
+        p.controller !== 'human' &&
+        !reservedIds.has(p.id),
+    );
+    return candidates.find((p) => p.controller === 'bot') ?? candidates[0] ?? null;
+  }
+
+  private pickBalancedAgentTeam(room: Room): TeamId {
+    const activeCount = (team: TeamId) =>
+      room.match.players.filter(
+        (p) => p.team === team && p.role !== 'goalkeeper' && p.controller !== 'bot',
+      ).length;
+    return activeCount('red') <= activeCount('blue') ? 'red' : 'blue';
+  }
+
+  private findOpenAgentSlot(room: Room, team: TeamId, preferredSlot?: number): number | null {
+    const roles = getRolesForMode(room.config.mode);
+    if (
+      preferredSlot !== undefined &&
+      Number.isInteger(preferredSlot) &&
+      preferredSlot >= 0 &&
+      preferredSlot < roles.length
+    ) {
+      const exact = room.match.players.find((p) => p.id === `${team}_${preferredSlot}`);
+      if (exact && exact.controller === 'bot') return preferredSlot;
+    }
+    const openField = room.match.players.find(
+      (p) => p.team === team && p.role !== 'goalkeeper' && p.controller === 'bot',
+    );
+    if (openField) return openField.slot;
+    const openAny = room.match.players.find((p) => p.team === team && p.controller === 'bot');
+    return openAny ? openAny.slot : null;
   }
 
   private assignHumanToRoom(
@@ -662,56 +1897,32 @@ export class RoomManager {
     nickname: string,
     preferredTeam?: TeamId,
   ): HumanMember | null {
-    const cleanName =
-      (typeof nickname === 'string' ? nickname.trim() : '').slice(0, 16) ||
-      `玩家${room.humans.size + 1}`;
-    const redCount = [...room.humans.values()].filter((h) => h.team === 'red').length;
-    const blueCount = [...room.humans.values()].filter((h) => h.team === 'blue').length;
-
-    let chosenTeam: TeamId;
-    if (preferredTeam === 'red' || preferredTeam === 'blue') {
-      chosenTeam = preferredTeam;
-    } else {
-      chosenTeam = redCount <= blueCount ? 'red' : 'blue';
-    }
-
-    const reservedIds = new Set([...room.humans.values()].map((h) => h.controlledPlayerId));
-    const findOpenSlot = (team: TeamId) =>
-      room.match.players.find(
-        (p) =>
-          p.team === team &&
-          p.role !== 'goalkeeper' &&
-          p.controller !== 'human' &&
-          !reservedIds.has(p.id),
-      );
-
-    let slotPlayer = findOpenSlot(chosenTeam);
-    if (!slotPlayer) {
-      const otherTeam: TeamId = chosenTeam === 'red' ? 'blue' : 'red';
-      slotPlayer = findOpenSlot(otherTeam);
-      if (slotPlayer) chosenTeam = otherTeam;
-    }
+    const cleanName = sanitizeLabel(nickname, `玩家_${sink.id.slice(-3)}`, 16);
+    const slotPlayer = this.findOpenHumanSlot(room, preferredTeam);
     if (!slotPlayer) return null;
 
-    // 若该槽位原由外部 AI 占用，通知并释放
     if (slotPlayer.controller === 'external_ai' && slotPlayer.ownerId) {
-      room.externalAis.delete(slotPlayer.ownerId);
-      this.clientRoom.delete(slotPlayer.ownerId);
-      this.clients.get(slotPlayer.ownerId)?.send({
-        type: 'room_left',
-        reason: '该位置已由人类玩家接管',
-      });
+      const ext = room.externalAis.get(slotPlayer.ownerId);
+      if (ext) {
+        this.detachExternalAi(room, ext, '该位置已由人类玩家接管');
+        this.clients.get(ext.clientId)?.send({
+          type: 'room_left',
+          reason: '该位置已由人类玩家接管',
+        });
+      }
     }
 
     const member: HumanMember = {
       clientId: sink.id,
       nickname: cleanName,
-      team: chosenTeam,
+      team: slotPlayer.team,
       ready: false,
       connected: true,
       reconnectToken: generateId('TOK'),
       controlledPlayerId: slotPlayer.id,
+      isSpectator: false,
       lastAckSeq: 0,
+      lastInputMs: 0,
       lastSwitchMs: 0,
       disconnectDeadlineMs: null,
     };
@@ -729,14 +1940,16 @@ export class RoomManager {
     room.humans.delete(clientId);
     this.clientRoom.delete(clientId);
 
-    const slot = Number(human.controlledPlayerId.split('_')[1] ?? 0);
-    setPlayerController(
-      room.match,
-      human.controlledPlayerId,
-      'bot',
-      null,
-      this.defaultSlotLabel(human.team, slot, room.config.mode),
-    );
+    if (human.controlledPlayerId) {
+      const slot = Number(human.controlledPlayerId.split('_')[1] ?? 0);
+      setPlayerController(
+        room.match,
+        human.controlledPlayerId,
+        'bot',
+        null,
+        this.defaultSlotLabel(human.team, slot, room.config.mode),
+      );
+    }
 
     if (room.humans.size === 0 && room.externalAis.size === 0) {
       this.rooms.delete(room.roomId);
@@ -772,6 +1985,7 @@ export class RoomManager {
   }
 
   private broadcastSnapshotToRoom(room: Room): void {
+    if (room.humans.size === 0) return;
     const ackSeqs = this.collectAckSeqs(room);
     const events = drainMatchEvents(room.match);
     const snapshot = buildSnapshot(room.match, ackSeqs, events);
@@ -780,6 +1994,28 @@ export class RoomManager {
     for (const h of room.humans.values()) {
       if (!h.connected) continue;
       this.clients.get(h.clientId)?.send({ type: 'state_snapshot', snapshot });
+    }
+  }
+
+  private broadcastTelemetryToRoom(room: Room, nowMs = Date.now()): void {
+    if (room.humans.size === 0) return;
+    const msg: ServerMessage = {
+      type: 'agent_telemetry',
+      roomId: room.roomId,
+      telemetry: room.telemetry.snapshot(room.match.players, nowMs),
+    };
+    for (const h of room.humans.values()) {
+      if (!h.connected) continue;
+      this.clients.get(h.clientId)?.send(msg);
+    }
+  }
+
+  private broadcastBehaviorEvent(room: Room, event: AgentBehaviorEvent): void {
+    if (room.humans.size === 0) return;
+    const msg: ServerMessage = { type: 'agent_behavior', roomId: room.roomId, event };
+    for (const h of room.humans.values()) {
+      if (!h.connected) continue;
+      this.clients.get(h.clientId)?.send(msg);
     }
   }
 
@@ -793,7 +2029,12 @@ export class RoomManager {
     }
   }
 
-  private sendRoomJoined(room: Room, sink: ClientSink, member: HumanMember): void {
+  private sendRoomJoined(
+    room: Room,
+    sink: ClientSink,
+    member: HumanMember,
+    delegatedPlayerId: string | null = null,
+  ): void {
     const ackSeqs = this.collectAckSeqs(room);
     sink.send({
       type: 'room_joined',
@@ -801,9 +2042,13 @@ export class RoomManager {
       reconnectToken: member.reconnectToken,
       team: member.team,
       controlledPlayerId: member.controlledPlayerId,
+      isSpectator: member.isSpectator,
+      delegatedPlayerId,
       config: room.config,
       members: this.serializeMembers(room),
       snapshot: buildSnapshot(room.match, ackSeqs, []),
+      agentTelemetry: room.telemetry.snapshot(room.match.players),
+      behaviorLog: room.telemetry.getRecentEvents(undefined, 60),
     });
   }
 
@@ -813,6 +2058,7 @@ export class RoomManager {
       roomId: room.roomId,
       config: room.config,
       members: this.serializeMembers(room),
+      agentTelemetry: room.telemetry.snapshot(room.match.players),
     };
     for (const h of room.humans.values()) {
       if (!h.connected) continue;
@@ -823,11 +2069,30 @@ export class RoomManager {
   private broadcastRoomList(): void {
     const msg: ServerMessage = { type: 'room_list', rooms: this.listRooms() };
     for (const [cid, sink] of this.clients.entries()) {
-      // 仅向大厅闲置客户端推送房间列表更新
       if (!this.clientRoom.has(cid)) {
         sink.send(msg);
       }
     }
+  }
+
+  private summarizeRoom(room: Room): RoomSummary {
+    const maxHumans = room.config.isSinglePlayer ? 1 : room.config.mode === '2v2' ? 4 : 2;
+    let connectedHumans = 0;
+    for (const h of room.humans.values()) {
+      if (h.connected && !h.isSpectator) connectedHumans++;
+    }
+    return {
+      roomId: room.roomId,
+      name: room.config.name,
+      mode: room.config.mode,
+      durationSec: room.config.durationSec,
+      phase: room.match.phase,
+      humanCount: connectedHumans,
+      maxHumans,
+      externalAiCount: room.externalAis.size,
+      isSinglePlayer: room.config.isSinglePlayer,
+      score: { ...room.match.score },
+    };
   }
 
   private serializeMembers(room: Room): RoomMemberInfo[] {
@@ -838,6 +2103,7 @@ export class RoomManager {
       ready: h.ready,
       connected: h.connected,
       controlledPlayerId: h.controlledPlayerId,
+      isSpectator: h.isSpectator,
     }));
   }
 

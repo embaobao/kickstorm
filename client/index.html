@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
@@ -6,269 +6,761 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <title>⚽ LAN Soccer 3D · 局域网 3D 卡通足球</title>
+    <title>Pitch Pulse 3D · 局域网 3D 竞技足球 &amp; Agent 竞技场</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app">
-      <!-- Three.js 全屏 3D 球场画布 -->
-      <canvas id="game-canvas"></canvas>
+    <canvas id="game-canvas"></canvas>
 
-      <!-- 主菜单与局域网大厅浮层 -->
-      <div id="menu-overlay" class="overlay">
-        <div class="menu-shell">
-          <header class="brand-header">
-            <div class="brand-badge">★ SUPER LAN CUP ★</div>
-            <h1 class="brand-title">3D 卡通足球对战</h1>
-            <p class="brand-sub">任天堂明快卡通风格 · 局域网多人联机 · AI 对战与外部 AI 接入</p>
-          </header>
-
-          <!-- 连接状态与地址栏 -->
-          <section class="conn-bar card-panel">
-            <div class="conn-status-row">
-              <span id="conn-dot" class="status-dot offline"></span>
-              <span id="conn-text" class="conn-text">正在连接服务器...</span>
-              <span id="lan-share-badge" class="lan-badge hidden"></span>
-            </div>
-            <div class="conn-inputs">
-              <label class="inline-field">
-                <span>昵称</span>
-                <input id="input-nickname" type="text" maxlength="16" value="红帽前锋" />
-              </label>
-              <label class="inline-field grow">
-                <span>服务端地址 (WS)</span>
-                <input id="input-ws-url" type="text" placeholder="ws://192.168.1.10:3001/ws" />
-              </label>
-              <button id="btn-reconnect-ws" class="btn btn-secondary">连接</button>
-              <button id="btn-mute-menu" class="btn btn-icon" title="音效开关">🔊</button>
-            </div>
-          </section>
-
-          <!-- 主大厅选项卡 -->
-          <div id="lobby-home" class="lobby-grid">
-            <!-- 左：快速单人 / 创建局域网房间 -->
-            <section class="card-panel">
-              <h2 class="panel-title">🎮 发起比赛</h2>
-              <div class="form-grid">
-                <label class="field">
-                  <span>房间名称</span>
-                  <input id="input-room-name" type="text" maxlength="24" value="蘑菇杯球场" />
-                </label>
-                <div class="field-row">
-                  <label class="field">
-                    <span>对战模式</span>
-                    <select id="select-mode">
-                      <option value="1v1">1v1（含自动门将）</option>
-                      <option value="2v2">2v2（2 前锋+门将）</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>比赛时长</span>
-                    <select id="select-duration">
-                      <option value="120">2 分钟（快节奏）</option>
-                      <option value="180" selected>3 分钟（标准）</option>
-                      <option value="300">5 分钟（加长）</option>
-                    </select>
-                  </label>
-                </div>
-                <div class="check-row">
-                  <label class="check-pill">
-                    <input id="check-overtime" type="checkbox" checked />
-                    <span>平局加时赛</span>
-                  </label>
-                  <label class="check-pill">
-                    <input id="check-penalty" type="checkbox" checked />
-                    <span>平局点球大战</span>
-                  </label>
-                </div>
-              </div>
-
-              <div class="action-stack">
-                <button id="btn-single-play" class="btn btn-gold btn-lg">
-                  ⚡ 单人立即开赛（对战 AI）
-                </button>
-                <button id="btn-create-room" class="btn btn-red btn-lg">
-                  🏟️ 创建局域网对战房间
-                </button>
-              </div>
-            </section>
-
-            <!-- 右：局域网房间列表 -->
-            <section class="card-panel rooms-panel">
-              <div class="panel-head">
-                <h2 class="panel-title">🌐 局域网房间列表</h2>
-                <button id="btn-refresh-rooms" class="btn btn-secondary btn-sm">刷新</button>
-              </div>
-              <div id="room-list" class="room-list">
-                <div class="empty-hint">暂无房间，点击左侧创建或开启单人比赛！</div>
-              </div>
-              <div class="controls-mini">
-                <strong>操作指南：</strong>
-                <span>WASD/方向键 移动</span> · <span>Space/J 蓄力射门</span> ·
-                <span>K/E 传球</span> · <span>L/F 铲球</span> · <span>Shift 冲刺</span> ·
-                <span>Q/U 超级射门</span> · <span>Tab 切人(2v2)</span>
-              </div>
-            </section>
+    <!-- ==================== 主游戏壳层（全视口锁定，零平铺溢出） ==================== -->
+    <div id="lobby-overlay" class="game-shell">
+      <!-- 顶部电竞转播导航栏 -->
+      <header class="topbar">
+        <div class="brand-lockup">
+          <div class="brand-mark"><span data-icon="trophy" data-size="18"></span></div>
+          <div class="brand-copy">
+            <span class="brand-name">PITCH PULSE 3D</span>
+            <span class="brand-sub">绿茵脉冲 · 局域网 &amp; Agent 竞技场</span>
           </div>
+        </div>
 
-          <!-- 房间等待区（建房/入房后显示） -->
-          <section id="waiting-room" class="card-panel waiting-panel hidden">
+        <nav class="nav-tabs" aria-label="主导航">
+          <button class="nav-tab active" data-nav="home">
+            <span data-icon="home" data-size="15"></span><span>首页开战</span>
+          </button>
+          <button class="nav-tab" data-nav="rooms">
+            <span data-icon="globe" data-size="15"></span><span>局域网大厅</span>
+            <span id="nav-room-count" class="nav-pill">0</span>
+          </button>
+          <button class="nav-tab" data-nav="agent">
+            <span data-icon="bot" data-size="15"></span><span>Agent 接入</span>
+          </button>
+          <button class="nav-tab" data-nav="guide">
+            <span data-icon="keyboard" data-size="15"></span><span>操作指南</span>
+          </button>
+        </nav>
+
+        <div class="topbar-right">
+          <div class="player-pill" title="你的球衣昵称">
+            <span data-icon="user" data-size="14"></span>
+            <input id="input-nickname" type="text" maxlength="16" placeholder="输入昵称" />
+          </div>
+          <div class="conn-chip" id="conn-chip" title="服务端连接状态">
+            <span id="conn-dot" class="status-dot"></span>
+            <span id="conn-text">连接中</span>
+          </div>
+          <button id="btn-lobby-mute" class="icon-btn" title="音效开关">
+            <span data-icon="volume" data-size="16"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- 主舞台（按顶部导航切换单一聚焦视图，右侧透出实时 3D 球场） -->
+      <main class="shell-stage">
+        <!-- 视图 1：首页主菜单（左侧悬浮指挥栏 + 右侧大片 3D 球场透视） -->
+        <section id="view-home" class="stage-view stage-home">
+          <aside class="hero-rail">
+            <div class="hero-head">
+              <div class="hero-kicker">
+                <span data-icon="radio" data-size="13"></span>
+                <span>60Hz 权威物理 · 公平对抗</span>
+              </div>
+              <h1 class="hero-title">绿茵脉冲 3D</h1>
+              <p class="hero-desc">
+                支持局域网好友同屏 1v1 / 2v2、委派 AI 代理参战实时改战术，以及外部 Agent 通过 MCP / Skill 公平同场竞技。
+              </p>
+            </div>
+
+            <div class="mode-stack">
+              <!-- 模式 1：快速开战（单人 1v1/2v2） -->
+              <div class="mode-card mode-primary">
+                <div class="mode-card-main">
+                  <div class="mode-icon emerald"><span data-icon="play" data-size="20"></span></div>
+                  <div class="mode-info">
+                    <div class="mode-title">快速开战</div>
+                    <div class="mode-sub">即刻进入 3D 球场对战智能 AI</div>
+                  </div>
+                </div>
+                <div class="mode-actions-inline">
+                  <button id="btn-single-1v1" class="btn btn-emerald btn-sm">1v1 单挑</button>
+                  <button id="btn-single-2v2" class="btn btn-ghost btn-sm">2v2 团队</button>
+                </div>
+              </div>
+
+              <!-- 模式 2：创建房间（步进式建房向导） -->
+              <button id="btn-open-create-wizard" class="mode-card mode-clickable">
+                <div class="mode-icon blue"><span data-icon="plus" data-size="20"></span></div>
+                <div class="mode-info">
+                  <div class="mode-title">创建联机房间</div>
+                  <div class="mode-sub">3 步定制赛制、选亲自上阵或 Agent 替玩、一键分享邀请</div>
+                </div>
+                <span class="mode-arrow" data-icon="chevron-right" data-size="18"></span>
+              </button>
+
+              <!-- 模式 3：局域网联机大厅 -->
+              <button id="btn-goto-rooms" class="mode-card mode-clickable">
+                <div class="mode-icon gold"><span data-icon="users" data-size="20"></span></div>
+                <div class="mode-info">
+                  <div class="mode-title">加入局域网对战 <span id="home-room-badge" class="inline-badge">0 房间</span></div>
+                  <div class="mode-sub">浏览同局域网在线房间，或输入房号秒进</div>
+                </div>
+                <span class="mode-arrow" data-icon="chevron-right" data-size="18"></span>
+              </button>
+
+              <!-- 模式 4：Agent 竞技场 / MCP -->
+              <div class="mode-card">
+                <div class="mode-card-main">
+                  <div class="mode-icon purple"><span data-icon="bot" data-size="20"></span></div>
+                  <div class="mode-info">
+                    <div class="mode-title">Agent 竞技场 &amp; MCP</div>
+                    <div class="mode-sub">全员 Agent 观战对决或接入外部大模型 / 代码 Agent</div>
+                  </div>
+                </div>
+                <div class="mode-actions-inline">
+                  <button id="btn-agent-arena" class="btn btn-purple btn-sm">2v2 Agent 观战</button>
+                  <button id="btn-goto-agent-hub" class="btn btn-ghost btn-sm">MCP / Skill 接入</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 底部精简局域网地址栏 -->
+            <div class="lan-strip">
+              <div class="lan-strip-info">
+                <span data-icon="wifi" data-size="14"></span>
+                <span class="lan-label">局域网地址</span>
+                <code id="lan-ip-text">探测中...</code>
+              </div>
+              <button id="btn-copy-lan" class="btn btn-ghost btn-xs">
+                <span data-icon="copy" data-size="13"></span><span>复制链接</span>
+              </button>
+            </div>
+          </aside>
+        </section>
+
+        <!-- 视图 2：局域网大厅浏览器 -->
+        <section id="view-rooms" class="stage-view stage-centered hidden">
+          <div class="panel-shell panel-wide">
             <div class="panel-head">
               <div>
-                <h2 id="wait-room-title" class="panel-title">房间等待中</h2>
-                <p id="wait-room-meta" class="wait-meta"></p>
+                <h2 class="panel-title">局域网对战大厅</h2>
+                <p class="panel-subtitle">同一 Wi-Fi 下的电脑、平板或手机打开上方局域网链接即可自动发现并加入房间</p>
               </div>
-              <div class="wait-room-id">
-                房间码：<strong id="wait-room-code">----</strong>
-              </div>
-            </div>
-
-            <div class="teams-grid">
-              <div class="team-box team-red">
-                <h3>🔴 红队 RED</h3>
-                <ul id="wait-red-list" class="slot-list"></ul>
-              </div>
-              <div class="team-box team-blue">
-                <h3>🔵 蓝队 BLUE</h3>
-                <ul id="wait-blue-list" class="slot-list"></ul>
+              <div class="panel-head-actions">
+                <div class="quick-code-join">
+                  <input id="input-quick-room-code" type="text" maxlength="14" placeholder="输入房号如 RM_XXXX" />
+                  <button id="btn-quick-room-join" class="btn btn-ghost btn-sm">进入</button>
+                </div>
+                <button id="btn-refresh-rooms" class="btn btn-ghost btn-sm">
+                  <span data-icon="refresh" data-size="14"></span><span>刷新</span>
+                </button>
+                <button id="btn-rooms-create" class="btn btn-emerald btn-sm">
+                  <span data-icon="plus" data-size="14"></span><span>创建房间</span>
+                </button>
               </div>
             </div>
 
-            <p class="ai-hint">
-              🤖 外部 AI 接入命令示例：
-              <code id="wait-ai-cmd">bun run ai:ts -- --room=RM_XXXX --team=blue --slot=0</code>
-            </p>
+            <div id="room-list" class="room-grid"></div>
 
-            <div class="wait-actions">
-              <button id="btn-leave-room" class="btn btn-secondary">返回大厅</button>
-              <button id="btn-toggle-ready" class="btn btn-blue">准备就绪</button>
-              <button id="btn-start-match" class="btn btn-gold btn-lg">⚽ 立即开球！</button>
+            <!-- 高级服务端连接折叠条（默认收纳，不干扰主界面） -->
+            <details class="advanced-conn">
+              <summary>
+                <span data-icon="sliders" data-size="14"></span>
+                <span>高级连接设置（跨网段或手动指定 WebSocket 服务端）</span>
+              </summary>
+              <div class="advanced-conn-body">
+                <input id="input-server-url" type="text" placeholder="自动跟随当前访问地址" />
+                <button id="btn-reconnect-ws" class="btn btn-primary btn-sm">重新连接</button>
+                <button id="btn-reset-ws" class="btn btn-ghost btn-sm">恢复自动</button>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- 视图 3：Agent / MCP / Skill 接入中心 -->
+        <section id="view-agent" class="stage-view stage-centered hidden">
+          <div class="panel-shell panel-wide">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">对外 Agent 接入中心（MCP · Skill · WebSocket）</h2>
+                <p class="panel-subtitle">把 Skill 或 MCP 地址发给任意 AI Agent，即可自动读懂规则、询问你的参战方式并代理开局</p>
+              </div>
+              <button id="btn-hub-demo-arena" class="btn btn-purple btn-sm">
+                <span data-icon="sparkles" data-size="14"></span><span>一键开启 2v2 Agent 演示赛</span>
+              </button>
             </div>
-          </section>
-        </div>
-      </div>
 
-      <!-- 比赛内 HUD 浮层 -->
-      <div id="hud-overlay" class="hud hidden">
-        <!-- 顶部比分牌 -->
-        <div class="scoreboard">
-          <div class="team-pill red">
-            <span class="team-tag">RED</span>
-            <span id="hud-score-red" class="score-num">0</span>
-          </div>
-          <div class="clock-box">
-            <div id="hud-phase-label" class="phase-tag">上半场</div>
-            <div id="hud-clock" class="clock-time">03:00</div>
-          </div>
-          <div class="team-pill blue">
-            <span id="hud-score-blue" class="score-num">0</span>
-            <span class="team-tag">BLUE</span>
-          </div>
-        </div>
-
-        <!-- 右上角状态与操作按钮 -->
-        <div class="hud-top-right">
-          <span id="hud-ping" class="hud-chip">PING --ms</span>
-          <span id="hud-room-chip" class="hud-chip">RM</span>
-          <button id="btn-hud-mute" class="btn btn-icon btn-sm" title="音效开关">🔊</button>
-          <button id="btn-hud-pause" class="btn btn-secondary btn-sm hidden">暂停</button>
-          <button id="btn-hud-leave" class="btn btn-secondary btn-sm">退出</button>
-        </div>
-
-        <!-- 中央大事件横幅 -->
-        <div id="event-banner" class="event-banner hidden">
-          <div id="event-banner-title" class="banner-title">GOAL!</div>
-          <div id="event-banner-sub" class="banner-sub">红队破门！</div>
-        </div>
-
-        <!-- 点球比分条（仅点球阶段显示） -->
-        <div id="penalty-bar" class="penalty-bar hidden">
-          <span id="penalty-text">点球大战 · 第 1 轮 · 红 0 : 0 蓝</span>
-        </div>
-
-        <!-- 底部居中：射门蓄力条 -->
-        <div id="charge-wrap" class="charge-wrap hidden">
-          <div class="charge-label">射门蓄力</div>
-          <div class="charge-track">
-            <div id="charge-fill" class="charge-fill"></div>
-          </div>
-        </div>
-
-        <!-- 左下角：当前控制球员与能量条 -->
-        <div class="player-meter-card">
-          <div class="meter-head">
-            <span id="hud-player-name" class="player-name">红帽前锋</span>
-            <span id="hud-player-role" class="role-badge">前锋</span>
-          </div>
-          <div class="meter-row">
-            <span class="meter-lbl">冲刺</span>
-            <div class="meter-bar">
-              <div id="hud-sprint-fill" class="meter-fill sprint"></div>
+            <div class="agent-hub-grid">
+              <div class="hub-col">
+                <div class="hub-col-title"><span data-icon="terminal" data-size="15"></span> 一键接入端点与命令</div>
+                <div id="lobby-agent-connect" class="connect-guide-box"></div>
+              </div>
+              <div class="hub-col">
+                <div class="hub-col-title"><span data-icon="shield" data-size="15"></span> 人机公平同权保障（防外挂机制）</div>
+                <ul class="fair-rules-list">
+                  <li><strong>感知频率一致</strong>：人类画面同步与外部 Agent 观测统一为 <code>30Hz</code>，无超视距特权。</li>
+                  <li><strong>物理与转向一致</strong>：严格遵循同一 <code>60Hz</code> 加速/转向模型，禁用瞬狙 <code>aimX/aimZ</code>，必须真实转向出球。</li>
+                  <li><strong>服务端权威蓄力</strong>：大力射门需持续蓄力 <code>0.75s</code>（人类长按 <code>Space</code> / Agent 持续 <code>charging: true</code>），未蓄力瞬射统一限幅 <code>0.35</code>。</li>
+                  <li><strong>权限槽位对称</strong>：双方门将均由对称内置 AI 守护（支持自定义起名），真人与 Agent 同等操控非门将槽位与 <code>0.4s</code> 冷却 2v2 切人。</li>
+                  <li><strong>真人赛防托管</strong>：有真人参赛时自动禁用 MCP 批量服务端托管，确保每步公平决策。</li>
+                </ul>
+              </div>
             </div>
           </div>
-          <div class="meter-row">
-            <span class="meter-lbl">超级射门</span>
-            <div class="meter-bar">
-              <div id="hud-super-fill" class="meter-fill super"></div>
+        </section>
+
+        <!-- 视图 4：完整交互式玩法与操作指南 -->
+        <section id="view-guide" class="stage-view stage-centered hidden">
+          <div class="panel-shell panel-wide">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">操作与玩法指南</h2>
+                <p class="panel-subtitle">靠近足球自动带球，比赛画面底部常驻动态键位提示条，随时按 <code>?</code> 或 <code>H</code> 呼出</p>
+              </div>
+              <button id="btn-guide-quick-play" class="btn btn-emerald btn-sm">
+                <span data-icon="play" data-size="14"></span><span>立即进场练手</span>
+              </button>
+            </div>
+
+            <div class="guide-grid-3">
+              <div class="guide-card">
+                <div class="guide-card-head"><span data-icon="gamepad" data-size="16"></span> 亲自操控（键盘 / 手柄）</div>
+                <div class="key-list">
+                  <div class="key-row"><span><kbd>WASD</kbd> / <kbd>方向键</kbd></span><span>8 向移动（靠近自动吸球）</span></div>
+                  <div class="key-row"><span><kbd>Shift</kbd></span><span>按住高速冲刺（消耗冷却）</span></div>
+                  <div class="key-row"><span><kbd>Space</kbd> / <kbd>J</kbd></span><span>按住蓄力 0.75s，松开大力射门</span></div>
+                  <div class="key-row"><span><kbd>K</kbd> / <kbd>E</kbd></span><span>面向方向短传（带队友微吸附）</span></div>
+                  <div class="key-row"><span><kbd>L</kbd> / <kbd>F</kbd></span><span>滑铲抢断并眩晕持球对手</span></div>
+                  <div class="key-row"><span><kbd>Q</kbd> / <kbd>U</kbd></span><span>能量满 100% 释放火焰超级射门</span></div>
+                  <div class="key-row"><span><kbd>Tab</kbd> / <kbd>C</kbd></span><span>2v2 模式下切换控制队友</span></div>
+                </div>
+              </div>
+
+              <div class="guide-card">
+                <div class="guide-card-head"><span data-icon="bot" data-size="16"></span> Agent 替玩 / 观战实时指挥</div>
+                <div class="key-list">
+                  <div class="key-row"><span><kbd>1</kbd> ~ <kbd>5</kbd></span><span>即时切换 猛攻 / 均衡 / 传控 / 逼抢 / 防守</span></div>
+                  <div class="key-row"><span><kbd>Space</kbd> / <kbd>E</kbd></span><span>催促你的 Agent 立刻射门 / 立刻传球</span></div>
+                  <div class="key-row"><span><kbd>F</kbd> / <kbd>Q</kbd></span><span>催促立刻铲球 / 立刻释放大招</span></div>
+                  <div class="key-row"><span><kbd>M</kbd></span><span>展开 / 收起右侧 Agent 实时行为监视器</span></div>
+                  <div class="key-row"><span>自然语言</span><span>在抽屉底部直接输入「别粘球多传中」实时生效</span></div>
+                </div>
+              </div>
+
+              <div class="guide-card">
+                <div class="guide-card-head"><span data-icon="users" data-size="16"></span> 联机与代理开局</div>
+                <ul class="guide-tips">
+                  <li><strong>同 Wi-Fi 联机</strong>：点击左下角「复制链接」发给局域网好友，对方打开直达大厅或指定房间。</li>
+                  <li><strong>人机混编 2v2</strong>：等待室内可给任意槽位行内起名，并为任意非门将空位接入独立战术 Agent。</li>
+                  <li><strong>让外部 Agent 帮你开局</strong>：把 <code>/skill/SKILL.md</code> 与 <code>/mcp</code> 发给你的 AI，它会自动先询问你的玩法再开局发链接。</li>
+                </ul>
+              </div>
             </div>
           </div>
-          <div class="hud-key-tips">
-            [Space]蓄力射门 [K]传球 [L]铲球 [Shift]冲刺 [Q]大招
-          </div>
-        </div>
-
-        <!-- 右下角：2D 战术雷达小地图 -->
-        <div class="minimap-card">
-          <canvas id="minimap-canvas" width="180" height="116"></canvas>
-        </div>
-      </div>
-
-      <!-- 赛后结算弹窗 -->
-      <div id="result-modal" class="modal hidden">
-        <div class="result-card card-panel">
-          <div class="result-trophy">🏆</div>
-          <h2 id="result-headline" class="result-headline">红队获胜！</h2>
-          <div class="result-score">
-            <span class="score-red" id="result-red">0</span>
-            <span class="score-sep">:</span>
-            <span class="score-blue" id="result-blue">0</span>
-          </div>
-          <p id="result-detail" class="result-detail"></p>
-          <div class="wait-actions">
-            <button id="btn-result-lobby" class="btn btn-secondary">返回大厅</button>
-            <button id="btn-result-rematch" class="btn btn-gold btn-lg">🔄 再来一局</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 单人暂停遮罩 -->
-      <div id="pause-modal" class="modal hidden">
-        <div class="result-card card-panel">
-          <h2 class="result-headline">⏸ 比赛已暂停</h2>
-          <div class="wait-actions">
-            <button id="btn-resume-single" class="btn btn-gold btn-lg">继续比赛</button>
-            <button id="btn-pause-leave" class="btn btn-secondary">返回大厅</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 移动端虚拟摇杆与触控按钮 -->
-      <div id="touch-controls" class="touch-controls hidden">
-        <div id="touch-joystick-base" class="joy-base">
-          <div id="touch-joystick-knob" class="joy-knob"></div>
-        </div>
-        <div class="touch-buttons">
-          <button data-action="super_shot" class="t-btn t-gold">大招</button>
-          <button data-action="sprint" class="t-btn t-green">冲刺</button>
-          <button data-action="tackle" class="t-btn t-purple">铲球</button>
-          <button data-action="pass" class="t-btn t-blue">传球</button>
-          <button data-action="shoot" class="t-btn t-red t-big">射门</button>
-        </div>
-      </div>
-
-      <!-- 轻量 Toast 提示 -->
-      <div id="toast-container" class="toast-container"></div>
+        </section>
+      </main>
     </div>
+
+    <!-- ==================== 3 步创建房间向导弹窗 ==================== -->
+    <div id="create-room-modal" class="modal-backdrop hidden">
+      <div class="modal-dialog wizard-dialog">
+        <div class="modal-head">
+          <div>
+            <h2 class="modal-title">创建联机房间</h2>
+            <div class="stepper" id="wizard-stepper">
+              <div class="step-item active" data-step="1"><span class="step-num">1</span><span>赛制与球场</span></div>
+              <div class="step-line"></div>
+              <div class="step-item" data-step="2"><span class="step-num">2</span><span>参战身份与命名</span></div>
+              <div class="step-line"></div>
+              <div class="step-item" data-step="3"><span class="step-num">3</span><span>确认开房</span></div>
+            </div>
+          </div>
+          <button id="btn-close-wizard" class="icon-btn" title="关闭"><span data-icon="x" data-size="18"></span></button>
+        </div>
+
+        <div class="modal-body">
+          <!-- Step 1: 赛制与球场 -->
+          <div id="wizard-step-1" class="wizard-pane">
+            <div class="form-group">
+              <label class="form-label" for="input-room-name">球场名称</label>
+              <input id="input-room-name" type="text" maxlength="24" placeholder="例如：周五午休 2v2 友谊赛" />
+            </div>
+
+            <div class="form-group">
+              <span class="form-label">对战模式</span>
+              <div class="choice-cards cols-2" id="wizard-mode-cards">
+                <button type="button" class="choice-card" data-mode="1v1">
+                  <div class="choice-title">1v1 极速单挑</div>
+                  <div class="choice-desc">每队 1 名前锋 + 1 名守门 AI，节奏爽快</div>
+                </button>
+                <button type="button" class="choice-card selected" data-mode="2v2">
+                  <div class="choice-title">2v2 团队协作</div>
+                  <div class="choice-desc">每队 2 名前锋 + 1 名守门 AI，支持人机混编与切人</div>
+                </button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <span class="form-label">单场时长</span>
+              <div class="pill-group" id="wizard-duration-pills">
+                <button type="button" class="pill-choice" data-duration="120">2 分钟</button>
+                <button type="button" class="pill-choice selected" data-duration="180">3 分钟</button>
+                <button type="button" class="pill-choice" data-duration="300">5 分钟</button>
+              </div>
+            </div>
+
+            <div class="toggle-row">
+              <label class="toggle-item"><input id="chk-overtime" type="checkbox" checked /><span>平局开启加时赛（+60 秒）</span></label>
+              <label class="toggle-item"><input id="chk-penalty" type="checkbox" checked /><span>加时仍平进入点球大战</span></label>
+            </div>
+          </div>
+
+          <!-- Step 2: 你的身份与命名 -->
+          <div id="wizard-step-2" class="wizard-pane hidden">
+            <div class="form-group">
+              <span class="form-label">你希望以什么身份进入本局？</span>
+              <div class="choice-cards cols-3" id="wizard-role-cards">
+                <button type="button" class="choice-card selected" data-role="human">
+                  <div class="choice-icon emerald"><span data-icon="gamepad" data-size="18"></span></div>
+                  <div class="choice-title">我亲自操控</div>
+                  <div class="choice-desc">键盘/手柄直接下场盘带射门</div>
+                </button>
+                <button type="button" class="choice-card" data-role="delegate">
+                  <div class="choice-icon purple"><span data-icon="bot" data-size="18"></span></div>
+                  <div class="choice-title">派 Agent 替我踢</div>
+                  <div class="choice-desc">起好名字与战术，开赛后实时指挥</div>
+                </button>
+                <button type="button" class="choice-card" data-role="spectator">
+                  <div class="choice-icon blue"><span data-icon="eye" data-size="18"></span></div>
+                  <div class="choice-title">纯观战导演</div>
+                  <div class="choice-desc">不占场内席位，专注看全员行为流</div>
+                </button>
+              </div>
+            </div>
+
+            <div id="wizard-human-box" class="sub-card">
+              <label class="form-label" for="input-wizard-human-name">你的球衣显示名称</label>
+              <input id="input-wizard-human-name" type="text" maxlength="16" placeholder="将显示在 3D 球员头顶" />
+            </div>
+
+            <div id="wizard-delegate-box" class="sub-card hidden">
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label" for="input-delegate-name">你的代理 Agent 名称</label>
+                  <input id="input-delegate-name" type="text" maxlength="18" placeholder="例如：赤焰10号" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="select-delegate-style">初始战术风格</label>
+                  <select id="select-delegate-style">
+                    <option value="attack">全力进攻（猛攻型）</option>
+                    <option value="balanced">攻守均衡</option>
+                    <option value="pass_and_move">传控配合</option>
+                    <option value="press">高位逼抢</option>
+                    <option value="defend">稳守反击</option>
+                  </select>
+                </div>
+              </div>
+              <p class="sub-hint">进入比赛后你仍可随时按数字键 1-5 或打开右侧抽屉改战术、发临场指令。</p>
+            </div>
+          </div>
+
+          <!-- Step 3: 确认总览 -->
+          <div id="wizard-step-3" class="wizard-pane hidden">
+            <div id="wizard-summary" class="summary-card"></div>
+            <label class="toggle-item" style="margin-top: 12px">
+              <input id="chk-wizard-fill-agents" type="checkbox" />
+              <span>建房后自动为其余空位填入命名演示 Agent（可直接开赛或观战）</span>
+            </label>
+            <p class="sub-hint" style="margin-top: 8px">
+              进入赛前战术室后，你还可以为场上所有角色逐一改名、复制好友直达链接，或把 MCP/Skill 邀请发给外部 Agent。
+            </p>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button id="btn-wizard-prev" class="btn btn-ghost hidden">
+            <span data-icon="chevron-left" data-size="16"></span><span>上一步</span>
+          </button>
+          <div class="modal-foot-right">
+            <button id="btn-wizard-next" class="btn btn-primary">
+              <span>下一步</span><span data-icon="chevron-right" data-size="16"></span>
+            </button>
+            <button id="btn-wizard-submit" class="btn btn-emerald hidden">
+              <span data-icon="check" data-size="16"></span><span>创建并进入战术室</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 好友邀请落地弹窗（?room=RM_XXX） ==================== -->
+    <div id="invite-join-modal" class="modal-backdrop hidden">
+      <div class="modal-dialog">
+        <div class="modal-head">
+          <div>
+            <h2 id="invite-room-title" class="modal-title">受邀加入比赛</h2>
+            <p id="invite-room-meta" class="modal-sub">正在读取房间信息...</p>
+          </div>
+          <button id="btn-invite-cancel" class="icon-btn" title="返回大厅"><span data-icon="x" data-size="18"></span></button>
+        </div>
+        <div class="modal-body">
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label" for="invite-nickname">你的名字</label>
+              <input id="invite-nickname" type="text" maxlength="16" placeholder="输入球衣昵称" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="invite-team">选择队伍</label>
+              <select id="invite-team">
+                <option value="auto">自动平衡分队</option>
+                <option value="red">红队 (RED)</option>
+                <option value="blue">蓝队 (BLUE)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <span class="form-label">选择你的参与方式</span>
+            <div class="choice-cards cols-3" id="invite-role-cards">
+              <button type="button" class="choice-card selected" data-role="human">
+                <div class="choice-icon emerald"><span data-icon="gamepad" data-size="18"></span></div>
+                <div class="choice-title">我亲自操控</div>
+                <div class="choice-desc">下场直接操作球员</div>
+              </button>
+              <button type="button" class="choice-card" data-role="delegate">
+                <div class="choice-icon purple"><span data-icon="bot" data-size="18"></span></div>
+                <div class="choice-title">Agent 替我踢</div>
+                <div class="choice-desc">起名派兵实时指挥</div>
+              </button>
+              <button type="button" class="choice-card" data-role="spectator">
+                <div class="choice-icon blue"><span data-icon="eye" data-size="18"></span></div>
+                <div class="choice-title">直接观战</div>
+                <div class="choice-desc">看球 + 实时行为流</div>
+              </button>
+            </div>
+          </div>
+
+          <div id="invite-delegate-box" class="sub-card hidden">
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label" for="invite-agent-name">你的 Agent 名字</label>
+                <input id="invite-agent-name" type="text" maxlength="18" placeholder="例如：闪电前锋" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="invite-agent-style">初始战术</label>
+                <select id="invite-agent-style">
+                  <option value="attack">全力进攻</option>
+                  <option value="balanced">攻守均衡</option>
+                  <option value="pass_and_move">传控配合</option>
+                  <option value="press">高位逼抢</option>
+                  <option value="defend">稳守反击</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-invite-back" class="btn btn-ghost">返回大厅</button>
+          <button id="btn-invite-confirm" class="btn btn-emerald">
+            <span data-icon="play" data-size="15"></span><span>确认进入房间</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 赛前战术室（等待室，全视口锁定） ==================== -->
+    <div id="waiting-overlay" class="modal-backdrop hidden">
+      <div class="locker-dialog">
+        <div class="locker-head">
+          <div class="locker-title-group">
+            <h2 id="wait-room-title">赛前战术室</h2>
+            <span id="wait-room-id" class="code-badge">RM_XXXX</span>
+            <span id="wait-room-meta" class="meta-badge">2v2 · 03:00</span>
+          </div>
+          <div class="locker-head-actions">
+            <button id="btn-share-room" class="btn btn-primary btn-sm">
+              <span data-icon="share" data-size="14"></span><span>分享房间 / 邀请 Agent</span>
+            </button>
+            <button id="btn-leave-waiting" class="btn btn-ghost btn-sm">
+              <span data-icon="logout" data-size="14"></span><span>离开</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="locker-body">
+          <div class="roster-grid">
+            <div class="roster-col roster-red">
+              <div class="roster-col-head">
+                <span class="team-dot red"></span>
+                <h3>红队阵容 (RED)</h3>
+                <span class="roster-hint">点击名称可直接改名</span>
+              </div>
+              <ul id="wait-red-list" class="slot-list"></ul>
+            </div>
+
+            <div class="roster-col roster-blue">
+              <div class="roster-col-head">
+                <span class="team-dot blue"></span>
+                <h3>蓝队阵容 (BLUE)</h3>
+                <span class="roster-hint">支持任意非门将空位接入 Agent</span>
+              </div>
+              <ul id="wait-blue-list" class="slot-list"></ul>
+            </div>
+          </div>
+
+          <details class="locker-connect-fold">
+            <summary>
+              <span data-icon="terminal" data-size="14"></span>
+              <span>外部 Agent 直连本房间（MCP / Skill / WebSocket 命令）</span>
+            </summary>
+            <div id="wait-agent-connect" class="connect-guide-box" style="margin-top: 10px"></div>
+          </details>
+        </div>
+
+        <div class="locker-foot">
+          <div class="locker-foot-left">
+            <button id="btn-toggle-spectator" class="btn btn-ghost btn-sm">切换为观战模式</button>
+            <button id="btn-fill-demo-agents" class="btn btn-purple btn-sm">
+              <span data-icon="bot" data-size="14"></span><span>一键填满空位 Agent</span>
+            </button>
+          </div>
+          <div class="locker-foot-right">
+            <button id="btn-ready" class="btn btn-gold">准备就绪</button>
+            <button id="btn-start-match" class="btn btn-emerald">
+              <span data-icon="play" data-size="16"></span><span>立即开球</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 分享链接与 Agent 邀请弹窗 ==================== -->
+    <div id="share-modal" class="modal-backdrop hidden">
+      <div class="modal-dialog">
+        <div class="modal-head">
+          <div>
+            <h2 class="modal-title">分享房间 &amp; 邀请外部 Agent</h2>
+            <p class="modal-sub">发给局域网好友即可直接选身份参战；发给 AI Agent 则会自动询问参与方式并接入</p>
+          </div>
+          <button id="btn-close-share" class="icon-btn" title="关闭"><span data-icon="x" data-size="18"></span></button>
+        </div>
+        <div id="share-modal-body" class="modal-body share-body"></div>
+        <div class="modal-foot">
+          <button id="btn-close-share-foot" class="btn btn-primary">完成</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 比赛内电竞转播 HUD ==================== -->
+    <div id="hud-overlay" class="hud hidden">
+      <!-- 顶部中央比分牌 -->
+      <div class="scoreboard">
+        <div class="score-side red">
+          <span class="score-team">RED</span>
+          <span id="score-red" class="score-val">0</span>
+        </div>
+        <div class="score-center">
+          <div id="match-phase-tag" class="score-phase">上半场</div>
+          <div id="match-clock" class="score-clock">03:00</div>
+        </div>
+        <div class="score-side blue">
+          <span id="score-blue" class="score-val">0</span>
+          <span class="score-team">BLUE</span>
+        </div>
+      </div>
+
+      <!-- 右上角紧凑工具条 -->
+      <div class="hud-toolbar">
+        <span id="hud-ping" class="hud-chip">-- ms</span>
+        <button id="btn-hud-share" class="hud-btn" title="分享房间链接">
+          <span data-icon="share" data-size="15"></span>
+        </button>
+        <button id="btn-toggle-monitor" class="hud-btn hud-btn-accent" title="Agent 行为与策略指挥 (M)">
+          <span data-icon="activity" data-size="15"></span>
+          <span>Agent</span>
+          <span id="hud-agent-count" class="hud-badge">0</span>
+        </button>
+        <button id="btn-hud-guide" class="hud-btn" title="操作与战术指南 (? / H)">
+          <span data-icon="help" data-size="15"></span>
+        </button>
+        <button id="btn-mute" class="hud-btn" title="声音开关">
+          <span data-icon="volume" data-size="15"></span>
+        </button>
+        <button id="btn-pause" class="hud-btn" title="暂停 / 菜单 (Esc)">
+          <span data-icon="pause" data-size="15"></span>
+        </button>
+      </div>
+
+      <!-- 中央开球/进球/点球提示横幅 -->
+      <div id="center-banner" class="center-banner hidden"></div>
+      <div id="penalty-bar" class="penalty-bar hidden"></div>
+
+      <!-- 右侧 Agent 实时行为监视与策略指挥抽屉 -->
+      <aside id="agent-drawer" class="agent-drawer hidden">
+        <div class="drawer-head">
+          <div class="drawer-title">
+            <span data-icon="cpu" data-size="16"></span>
+            <span>Agent 实时指挥与行为流</span>
+          </div>
+          <button id="btn-close-drawer" class="icon-btn-sm" title="收起 (M)">
+            <span data-icon="x" data-size="15"></span>
+          </button>
+        </div>
+
+        <div class="drawer-section">
+          <div class="drawer-sub">在线 Agent 状态与方向遥测</div>
+          <div id="agent-monitor-cards" class="agent-cards-list"></div>
+        </div>
+
+        <div class="drawer-section coach-section">
+          <div class="drawer-sub">实时战术指挥 <span id="coach-target-badge" class="coach-target-badge">未选定</span></div>
+          <div class="coach-style-row" id="coach-style-row">
+            <button class="coach-pill" data-style="attack">1 猛攻</button>
+            <button class="coach-pill" data-style="balanced">2 均衡</button>
+            <button class="coach-pill" data-style="pass_and_move">3 传控</button>
+            <button class="coach-pill" data-style="press">4 逼抢</button>
+            <button class="coach-pill" data-style="defend">5 防守</button>
+          </div>
+          <div class="coach-quick-row">
+            <button class="coach-act-btn" data-immediate="shoot">立刻射门</button>
+            <button class="coach-act-btn" data-immediate="pass">立刻传球</button>
+            <button class="coach-act-btn" data-immediate="tackle">上抢铲球</button>
+            <button class="coach-act-btn" data-immediate="super_shot">放超级射门</button>
+          </div>
+          <div class="coach-input-row">
+            <input id="coach-directive-input" type="text" maxlength="60" placeholder="发一句教练话术，如：别粘球多传中" />
+            <button id="btn-send-coach" class="btn btn-emerald btn-xs">
+              <span data-icon="send" data-size="13"></span><span>发送</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-section drawer-feed-wrap">
+          <div class="drawer-feed-head">
+            <span class="drawer-sub">具体操作行为时间线</span>
+            <select id="agent-filter-select" class="drawer-select">
+              <option value="all">全部角色</option>
+            </select>
+          </div>
+          <div id="agent-behavior-feed" class="agent-feed"></div>
+        </div>
+      </aside>
+
+      <!-- 左下角球员能量与蓄力条（亲自操控时显示） -->
+      <div id="hud-vitals" class="hud-vitals">
+        <div class="vitals-top">
+          <span id="hud-role-pill" class="role-pill">红队 · 前锋</span>
+          <span id="hud-super-hint" class="super-hint">能量 0%</span>
+        </div>
+        <div class="meter-row">
+          <span class="meter-label">大招</span>
+          <div class="meter-track"><div id="super-fill" class="meter-fill super"></div></div>
+        </div>
+        <div id="charge-meter-row" class="meter-row hidden">
+          <span class="meter-label">蓄力</span>
+          <div class="meter-track"><div id="charge-fill" class="meter-fill charge"></div></div>
+        </div>
+      </div>
+
+      <!-- 底部中央：交互式动态情境操作引导条 -->
+      <div id="hud-control-guide" class="hud-guide-bar">
+        <div id="hud-context-tip" class="guide-tip-pill">靠近足球自动带球</div>
+        <div id="hud-key-strip" class="guide-keys-row"></div>
+      </div>
+
+      <!-- 右下角 2D 战术小地图 -->
+      <canvas id="minimap-canvas" width="164" height="106" class="minimap"></canvas>
+    </div>
+
+    <!-- ==================== 比赛内完整操作指南弹窗（? / H） ==================== -->
+    <div id="guide-modal" class="modal-backdrop hidden">
+      <div class="modal-dialog">
+        <div class="modal-head">
+          <div>
+            <h2 class="modal-title">操作与战术快捷键指南</h2>
+            <p class="modal-sub">随时按 <code>?</code> 或 <code>H</code> 打开 / 关闭本面板</p>
+          </div>
+          <button id="btn-close-guide" class="icon-btn" title="关闭"><span data-icon="x" data-size="18"></span></button>
+        </div>
+        <div class="modal-body">
+          <div class="guide-modal-grid">
+            <div class="guide-card">
+              <div class="guide-card-head"><span data-icon="gamepad" data-size="15"></span> 亲自操控</div>
+              <div class="key-list">
+                <div class="key-row"><span><kbd>WASD</kbd> / <kbd>↑↓←→</kbd></span><span>移动带球</span></div>
+                <div class="key-row"><span><kbd>Shift</kbd></span><span>冲刺加速</span></div>
+                <div class="key-row"><span><kbd>Space</kbd> / <kbd>J</kbd></span><span>长按蓄力射门</span></div>
+                <div class="key-row"><span><kbd>K</kbd> / <kbd>E</kbd></span><span>传球给队友</span></div>
+                <div class="key-row"><span><kbd>L</kbd> / <kbd>F</kbd></span><span>滑铲抢断</span></div>
+                <div class="key-row"><span><kbd>Q</kbd> / <kbd>U</kbd></span><span>火焰超级射门</span></div>
+                <div class="key-row"><span><kbd>Tab</kbd> / <kbd>C</kbd></span><span>2v2 切换队友</span></div>
+              </div>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-head"><span data-icon="bot" data-size="15"></span> Agent 代理快捷指挥</div>
+              <div class="key-list">
+                <div class="key-row"><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd></span><span>猛攻/均衡/传控/逼抢/防守</span></div>
+                <div class="key-row"><span><kbd>Space</kbd> / <kbd>E</kbd></span><span>催促射门 / 催促传球</span></div>
+                <div class="key-row"><span><kbd>F</kbd> / <kbd>Q</kbd></span><span>催促铲球 / 释放大招</span></div>
+                <div class="key-row"><span><kbd>M</kbd></span><span>展开右侧实时行为流</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-close-guide-foot" class="btn btn-emerald">知道了，继续比赛</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 暂停弹窗 ==================== -->
+    <div id="pause-modal" class="modal-backdrop hidden">
+      <div class="modal-dialog modal-sm">
+        <div class="modal-head">
+          <h2 class="modal-title">比赛菜单</h2>
+          <button id="btn-resume-x" class="icon-btn" title="继续"><span data-icon="x" data-size="18"></span></button>
+        </div>
+        <div class="modal-body modal-stack-btns">
+          <button id="btn-resume" class="btn btn-emerald btn-lg">继续比赛</button>
+          <button id="btn-pause-share" class="btn btn-primary">分享房间 / 邀请好友与 Agent</button>
+          <button id="btn-pause-guide" class="btn btn-ghost">查看操作与战术指南</button>
+          <button id="btn-pause-leave" class="btn btn-danger">退出并返回大厅</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 赛后结算弹窗 ==================== -->
+    <div id="result-modal" class="modal-backdrop hidden">
+      <div class="modal-dialog modal-sm">
+        <div class="modal-head">
+          <h2 id="result-title" class="modal-title">比赛结束</h2>
+        </div>
+        <div class="modal-body result-body">
+          <div id="result-score" class="result-score-big">0 : 0</div>
+          <p id="result-subtitle" class="result-subtitle"></p>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-result-lobby" class="btn btn-ghost">返回大厅</button>
+          <button id="btn-rematch" class="btn btn-emerald">再来一局</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 移动端触控虚拟摇杆与按钮 ==================== -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div id="joy-base" class="joy-base">
+        <div id="joy-knob" class="joy-knob"></div>
+      </div>
+      <div class="touch-buttons">
+        <button class="touch-btn t-sprint" data-action="sprint">冲刺</button>
+        <button class="touch-btn t-pass" data-action="pass">传球</button>
+        <button class="touch-btn t-tackle" data-action="tackle">铲球</button>
+        <button class="touch-btn t-super" data-action="super_shot">大招</button>
+        <button class="touch-btn t-shoot" data-action="shoot">射门</button>
+      </div>
+    </div>
+
+    <div id="toast-container" class="toast-container"></div>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

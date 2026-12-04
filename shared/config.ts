@@ -16,7 +16,7 @@ export const GAME_CONFIG = {
     reconnectGraceMs: 30_000,
     maxRooms: 8,
     pingIntervalMs: 2_000,
-    aiMaxCmdHz: 30,
+    aiMaxCmdHz: 60, // 与人类 60Hz 权威物理同频，支持毫秒级快速操作与反馈
     deltaPosThreshold: 0.015,
     deltaVelThreshold: 0.04,
   },

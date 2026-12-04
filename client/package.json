@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@lan-soccer/shared": "workspace:*",
+    "lucide": "^1.87.0",
     "three": "^0.175.0"
   },
   "devDependencies": {

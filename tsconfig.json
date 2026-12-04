@@ -20,6 +20,7 @@
     "server/**/*.ts",
     "client/src/**/*.ts",
     "ai-example/**/*.ts",
+    "mcp/**/*.ts",
     "scripts/**/*.ts"
   ]
 }

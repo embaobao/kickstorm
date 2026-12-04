@@ -11,11 +11,13 @@ const ALLOWED_AI_ACTIONS: Record<string, true> = {
   tackle: true,
   sprint: true,
   super_shot: true,
+  switch: true,
 };
 
 export interface AiValidationResult {
   ok: true;
   input: PlayerInputPayload;
+  thought?: string;
 }
 
 export interface AiValidationError {
@@ -65,10 +67,13 @@ export function validateExternalAiAction(
   const axis = sanitizeAxisPair(raw.moveX, raw.moveZ);
   const charge = typeof raw.charge === 'number' && Number.isFinite(raw.charge)
     ? clamp(raw.charge, 0, 1)
-    : 0.7;
+    : 0.35;
 
-  const aimX = typeof raw.targetX === 'number' && Number.isFinite(raw.targetX) ? raw.targetX : undefined;
-  const aimZ = typeof raw.targetZ === 'number' && Number.isFinite(raw.targetZ) ? raw.targetZ : undefined;
+  const thought =
+    typeof raw.thought === 'string' && raw.thought.trim().length > 0
+      ? raw.thought.trim().slice(0, 80)
+      : undefined;
+  const isCharging = raw.charging === true && action !== 'shoot';
 
   return {
     ok: true,
@@ -76,12 +81,11 @@ export function validateExternalAiAction(
       seq,
       moveX: axis.x,
       moveZ: axis.z,
-      sprint: action === 'sprint',
-      chargeRatio: action === 'shoot' ? charge : 0,
-      action: action as Exclude<PlayerInputPayload['action'], 'switch'>,
-      aimX,
-      aimZ,
+      sprint: raw.sprint === true || action === 'sprint',
+      chargeRatio: action === 'shoot' ? charge : isCharging ? 1 : 0,
+      action: action as PlayerInputPayload['action'],
     },
+    thought,
   };
 }
 
@@ -105,6 +109,10 @@ export function buildAiObservation(match: MatchState, roomId: string, playerId: 
   } else if (tackleReady) {
     availableActions.push('tackle');
   }
+  const canSwitch = match.players.some(
+    (p) => p.team === self.team && p.id !== self.id && p.role !== 'goalkeeper' && p.controller === 'bot',
+  );
+  if (canSwitch) availableActions.push('switch');
 
   const teammates: AiObservation['teammates'] = [];
   const opponents: AiObservation['opponents'] = [];
@@ -147,6 +155,9 @@ export function buildAiObservation(match: MatchState, roomId: string, playerId: 
       superReady,
       superMeter: Math.round(self.superMeter),
       stunned: self.stunTimer > 0,
+      sprintCooldown: Number(self.sprintCooldown.toFixed(2)),
+      tackleCooldown: Number(self.tackleCooldown.toFixed(2)),
+      stunTimer: Number(self.stunTimer.toFixed(2)),
     },
     ball: {
       x: Number(match.ball.x.toFixed(3)),
@@ -179,7 +190,7 @@ export function runBuiltinAi(match: MatchState, roomId: string, playerId: string
     seq: match.tick,
     moveX: axis.x,
     moveZ: axis.z,
-    sprint: action === 'sprint',
+    sprint: decision.sprint === true || action === 'sprint',
     chargeRatio: action === 'shoot' ? clamp(decision.charge ?? 0.65, 0, 1) : 0,
     action,
     aimX: decision.targetX,

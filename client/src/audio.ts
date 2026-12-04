@@ -1,5 +1,5 @@
 /**
- * 纯 Web Audio API 任天堂街机风格音效合成器（零外部音频资源依赖）。
+ * 纯 Web Audio API 活力街机风格音效合成器（零外部音频资源依赖）。
  * 所有音效均在浏览器本地实时合成，支持一键静音与安全自动激活 AudioContext。
  */
 export class ArcadeAudio {
@@ -159,7 +159,7 @@ export class ArcadeAudio {
     noise.start(now);
   }
 
-  /** 进球欢呼 + 任天堂风格胜利号角。 */
+  /** 进球欢呼 + 活力体育胜利号角。 */
   playGoalFanfare(): void {
     const ctx = this.readyCtx();
     if (!ctx) return;

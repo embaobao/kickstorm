@@ -15,6 +15,22 @@ export default defineConfig({
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
       },
+      '/mcp': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
+      '/skill': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
+      '/SKILL.md': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
+      '/llms.txt': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
       '/ws': {
         target: 'ws://127.0.0.1:3001',
         ws: true,
