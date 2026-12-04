@@ -1,136 +1,26 @@
 #!/usr/bin/env python3
 """
-零外部依赖的 Python 3 外部 AI 示例客户端（仅使用标准库实现 RFC 6455 WebSocket）。
+Python 3 外部 AI 示例客户端（基于成熟库 `websockets`）。
 
 用法示例：
   python3 ai-example/bot.py --url ws://127.0.0.1:3001/ws --room RM_XXXX --team blue --slot 0 --name PyStriker
 
 若省略 --room，会自动查询 /api/rooms 并加入第一个可用房间。
+依赖：pip install websockets
 """
 
 import argparse
-import base64
-import hashlib
 import json
 import math
-import os
-import socket
-import struct
+import sys
 import time
-import urllib.parse
 import urllib.request
 
-WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-
-
-class SimpleWebSocket:
-    """基于 Python 标准库 socket 的轻量 RFC 6455 文本 WebSocket 客户端。"""
-
-    def __init__(self, url: str) -> None:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme != "ws":
-            raise ValueError(f"当前零依赖示例仅支持 ws:// 协议，收到: {url}")
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 80
-        path = parsed.path or "/"
-        if parsed.query:
-            path = f"{path}?{parsed.query}"
-
-        self.sock = socket.create_connection((host, port), timeout=10.0)
-        self.sock.settimeout(None)
-        self._buf = bytearray()
-
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        req = (
-            f"GET {path} HTTP/1.1\r\n"
-            f"Host: {host}:{port}\r\n"
-            f"Upgrade: websocket\r\n"
-            f"Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            f"Sec-WebSocket-Version: 13\r\n\r\n"
-        )
-        self.sock.sendall(req.encode("ascii"))
-
-        header = b""
-        while b"\r\n\r\n" not in header:
-            chunk = self.sock.recv(1024)
-            if not chunk:
-                raise ConnectionError("WebSocket 握手失败：连接被对端关闭")
-            header += chunk
-        head_bytes, rest = header.split(b"\r\n\r\n", 1)
-        self._buf.extend(rest)
-
-        head_text = head_bytes.decode("iso-8859-1")
-        if "101" not in head_text.splitlines()[0]:
-            raise ConnectionError(f"WebSocket 握手被拒绝: {head_text.splitlines()[0]}")
-        expected = base64.b64encode(
-            hashlib.sha1((key + WS_GUID).encode("ascii")).digest()
-        ).decode("ascii")
-        if expected not in head_text:
-            raise ConnectionError("WebSocket Sec-WebSocket-Accept 校验不通过")
-
-    def send_json(self, payload: dict) -> None:
-        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        self._send_frame(0x1, raw)
-
-    def _send_frame(self, opcode: int, data: bytes) -> None:
-        header = bytearray([0x80 | opcode])
-        length = len(data)
-        mask_key = os.urandom(4)
-        if length < 126:
-            header.append(0x80 | length)
-        elif length < 65536:
-            header.append(0x80 | 126)
-            header.extend(struct.pack("!H", length))
-        else:
-            header.append(0x80 | 127)
-            header.extend(struct.pack("!Q", length))
-        header.extend(mask_key)
-        masked = bytes(b ^ mask_key[i & 3] for i, b in enumerate(data))
-        self.sock.sendall(bytes(header) + masked)
-
-    def _read_exact(self, n: int) -> bytes:
-        while len(self._buf) < n:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise EOFError("WebSocket 连接已断开")
-            self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
-
-    def recv_json(self) -> dict | None:
-        while True:
-            b1, b2 = self._read_exact(2)
-            opcode = b1 & 0x0F
-            masked = (b2 & 0x80) != 0
-            length = b2 & 0x7F
-            if length == 126:
-                length = struct.unpack("!H", self._read_exact(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self._read_exact(8))[0]
-            mask_key = self._read_exact(4) if masked else None
-            payload = self._read_exact(length)
-            if mask_key:
-                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
-
-            if opcode == 0x8:  # Close
-                return None
-            if opcode == 0x9:  # Ping -> Pong
-                self._send_frame(0xA, payload)
-                continue
-            if opcode == 0x1:  # Text
-                return json.loads(payload.decode("utf-8"))
-
-    def close(self) -> None:
-        try:
-            self._send_frame(0x8, b"")
-        except OSError:
-            pass
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+try:
+    from websockets.exceptions import ConnectionClosed
+    from websockets.sync.client import connect
+except ImportError as exc:
+    sys.exit(f"缺少依赖 websockets（请运行 pip install websockets）: {exc}")
 
 
 def compute_decision(obs: dict) -> dict:
@@ -258,7 +148,7 @@ def discover_room(ws_url: str) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="LAN Soccer 3D 零依赖 Python 外部 AI")
+    parser = argparse.ArgumentParser(description="LAN Soccer 3D Python 外部 AI")
     parser.add_argument("--url", default="ws://127.0.0.1:3001/ws", help="服务端 WebSocket 地址")
     parser.add_argument("--room", default="", help="目标房间 ID（省略则自动接入首个房间）")
     parser.add_argument("--team", choices=["red", "blue"], default="blue", help="加入队伍")
@@ -269,56 +159,56 @@ def main() -> None:
 
     room_id = args.room or discover_room(args.url)
     print(f"[PyAI] 正在连接 {args.url} -> 房间 {room_id} ({args.team} #{args.slot})")
-    ws = SimpleWebSocket(args.url)
     start_ts = time.monotonic()
     last_send = 0.0
     last_log_tick = -100
 
     try:
-        ws.send_json(
-            {
-                "type": "join_as_ai",
-                "roomId": room_id,
-                "team": args.team,
-                "slot": args.slot,
-                "name": args.name,
-            }
-        )
-        while True:
-            if args.max_seconds > 0 and (time.monotonic() - start_ts) >= args.max_seconds:
-                print(f"[PyAI] 已运行 {args.max_seconds}s，主动退出")
-                break
-            msg = ws.recv_json()
-            if msg is None:
-                print("[PyAI] 服务端关闭连接")
-                break
-            mtype = msg.get("type")
-            if mtype == "ai_joined":
-                print(f"[PyAI] 接入成功: {msg['playerId']} ({msg['role']}) @ {msg['roomId']}")
-            elif mtype == "error":
-                print(f"[PyAI] 服务端错误 [{msg.get('code')}]: {msg.get('message')}")
-            elif mtype == "ai_observation":
-                now = time.monotonic()
-                if now - last_send < 0.042:
-                    continue
-                last_send = now
-                action = compute_decision(msg)
-                ws.send_json(action)
-                tick = msg.get("tick", 0)
-                if tick - last_log_tick >= 180:
-                    last_log_tick = tick
-                    s = msg["self"]
-                    b = msg["ball"]
-                    sc = msg["score"]
-                    print(
-                        f"[PyAI {args.name}] phase={msg['phase']} t={msg['matchTimeRemaining']:.1f}s "
-                        f"score={sc['red']}:{sc['blue']} pos=({s['x']:.1f},{s['z']:.1f}) "
-                        f"ball=({b['x']:.1f},{b['z']:.1f}) act={action['action']}"
-                    )
+        with connect(args.url, open_timeout=10) as ws:
+            ws.send(
+                json.dumps(
+                    {
+                        "type": "join_as_ai",
+                        "roomId": room_id,
+                        "team": args.team,
+                        "slot": args.slot,
+                        "name": args.name,
+                    }
+                )
+            )
+            while True:
+                if args.max_seconds > 0 and (time.monotonic() - start_ts) >= args.max_seconds:
+                    print(f"[PyAI] 已运行 {args.max_seconds}s，主动退出")
+                    break
+                raw = ws.recv()
+                msg = json.loads(raw)
+                mtype = msg.get("type")
+                if mtype == "ai_joined":
+                    print(f"[PyAI] 接入成功: {msg['playerId']} ({msg['role']}) @ {msg['roomId']}")
+                elif mtype == "error":
+                    print(f"[PyAI] 服务端错误 [{msg.get('code')}]: {msg.get('message')}")
+                elif mtype == "ai_observation":
+                    now = time.monotonic()
+                    if now - last_send < 0.042:
+                        continue
+                    last_send = now
+                    action = compute_decision(msg)
+                    ws.send(json.dumps(action))
+                    tick = msg.get("tick", 0)
+                    if tick - last_log_tick >= 180:
+                        last_log_tick = tick
+                        s = msg["self"]
+                        b = msg["ball"]
+                        sc = msg["score"]
+                        print(
+                            f"[PyAI {args.name}] phase={msg['phase']} t={msg['matchTimeRemaining']:.1f}s "
+                            f"score={sc['red']}:{sc['blue']} pos=({s['x']:.1f},{s['z']:.1f}) "
+                            f"ball=({b['x']:.1f},{b['z']:.1f}) act={action['action']}"
+                        )
+    except ConnectionClosed:
+        print("[PyAI] 服务端关闭连接")
     except KeyboardInterrupt:
         print("\n[PyAI] 收到中断信号，退出")
-    finally:
-        ws.close()
 
 
 if __name__ == "__main__":

@@ -9,12 +9,12 @@
 - **完整足球赛制**：3-2-1 开球倒计时、上下半场换边、进球慢放庆祝、界外球/角球/球门球、可配置时长（2/3/5 分钟）、平局加时赛与点球大战。
 - **零资产依赖 Web Audio 街机音效**：内置实时合成踢球声、超级射门号角、双频裁判哨、门柱金属撞击、草地铲球与全场欢呼。
 - **局域网发现与断线重连**：启动自动探测局域网 IPv4 并开启 UDP 41234 广播，支持 30 秒内断线自动恢复球员控制权。
-- **开放外部 AI WebSocket 接口**：任何语言都可接入指定房间/队伍/槽位参与「人类 vs 外部 AI」或「AI vs AI」对抗，内置 TypeScript 与零依赖 Python 3 示例，外部 AI 断线时自动降级为内置 AI 托管。
+- **开放外部 AI WebSocket 接口**：任何语言都可接入指定房间/队伍/槽位参与「人类 vs 外部 AI」或「AI vs AI」对抗，内置 TypeScript 与 Python 3（`websockets`）示例，外部 AI 断线时自动降级为内置 AI 托管。
 
 ## 环境要求
 
 - [Bun](https://bun.sh/) `>= 1.2`（开发、测试、构建与服务端运行）
-- 可选：Python `>= 3.10`（用于运行零依赖 `ai-example/bot.py`）
+- 可选：Python `>= 3.10` + `websockets`（用于运行 `ai-example/bot.py`）
 
 ## 快速启动
 
@@ -127,7 +127,7 @@ bun run start
 # TypeScript 示例（自动寻找已有房间，或传 --auto-create 自动建房开赛）
 bun run ai:ts -- --url=ws://127.0.0.1:3001/ws --room=<ROOM_ID> --team=blue --slot=0
 
-# Python 3 零依赖示例（仅用标准库，无需 pip install）
+# Python 3 示例（需安装 websockets：pip install websockets）
 python3 ai-example/bot.py --url ws://127.0.0.1:3001/ws --room <ROOM_ID> --team red --slot 0
 ```
 
@@ -146,6 +146,6 @@ lan-soccer-3d/
 ├── shared/          # 前后端共享配置、通信协议、运动学公式、通用 AI 决策逻辑
 ├── server/          # Bun WebSocket 权威物理服务端、多房间管理、外部 AI 桥接、局域网 UDP 发现
 ├── client/          # Vite + Three.js 任天堂卡通 3D 渲染、Web Audio 合成器、跨端输入与 HUD 大厅
-├── ai-example/      # 外部 AI 接入示例（TypeScript 版 + 零依赖 Python 3 版）
+├── ai-example/      # 外部 AI 接入示例（TypeScript 版 + Python 3 版）
 └── scripts/         # 一键联调启动脚本
 ```
