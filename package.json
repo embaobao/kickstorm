@@ -1,0 +1,23 @@
+{
+  "name": "lan-soccer-3d",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:server": "bun --watch server/src/index.ts",
+    "dev:client": "bun run --cwd client dev",
+    "build": "bun run --cwd client build",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test server/tests",
+    "ai:ts": "bun run ai-example/bot.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.15",
+    "typescript": "^5.8.3"
+  }
+}

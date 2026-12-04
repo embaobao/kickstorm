@@ -1,0 +1,12 @@
+{
+  "name": "@lan-soccer/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./config": "./config.ts",
+    "./protocol": "./protocol.ts",
+    "./physicsMath": "./physicsMath.ts",
+    "./aiLogic": "./aiLogic.ts"
+  }
+}

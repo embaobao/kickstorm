@@ -1,0 +1,8 @@
+node_modules/
+dist/
+client/dist/
+.work/
+*.log
+.DS_Store
+__pycache__/
+*.pyc
