@@ -28,6 +28,7 @@ import {
   renderWaitingSlots,
 } from './agentPanel';
 import { hydrateIcons } from './icons';
+import { VoiceCommandEngine, type ParsedVoiceCommand } from './voice';
 
 type LobbyTab = 'home' | 'rooms' | 'agent' | 'guide';
 type RoleChoice = 'human' | 'delegate' | 'spectator';
@@ -885,6 +886,7 @@ function bootstrap(): void {
           gameState.reset();
           agentMonitor.reset();
           agentMonitor.setOpen(false);
+          if (voiceEngine.isListening()) voiceEngine.stop();
           pauseModal.classList.add('hidden');
           shareModal.classList.add('hidden');
           if (msg.reason) showToast(msg.reason);
@@ -1061,6 +1063,88 @@ function bootstrap(): void {
   byId<HTMLButtonElement>('btn-lobby-mute').onclick = toggleMute;
   byId<HTMLButtonElement>('btn-mute').onclick = toggleMute;
 
+  // 语音操控与主教练喊话引擎（浏览器原生 Web Speech API，快捷键 V）
+  const btnVoice = byId<HTMLButtonElement>('btn-voice');
+  const btnVoiceLabel = byId<HTMLSpanElement>('btn-voice-label');
+  const voicePill = byId<HTMLDivElement>('voice-pill');
+  let voicePillTimer: number | null = null;
+
+  const showVoicePill = (text: string, durationMs = 2600) => {
+    voicePill.textContent = text;
+    voicePill.classList.remove('hidden');
+    if (voicePillTimer !== null) window.clearTimeout(voicePillTimer);
+    voicePillTimer = window.setTimeout(() => {
+      voicePill.classList.add('hidden');
+      voicePillTimer = null;
+    }, durationMs);
+  };
+
+  const voiceEngine = new VoiceCommandEngine({
+    getAttackDir: () => {
+      const snap = gameState.getSnapshot();
+      const me = snap?.players.find((p) => p.id === gameState.getControlledPlayerId());
+      return me?.team === 'blue' ? -1 : 1;
+    },
+    onStateChange: (listening, statusText) => {
+      btnVoice.classList.toggle('hud-btn-voice-on', listening);
+      btnVoiceLabel.textContent = listening ? '监听中' : '语音';
+      const iconSpan = btnVoice.querySelector<HTMLElement>('[data-icon]');
+      if (iconSpan) {
+        iconSpan.dataset.icon = listening ? 'mic' : 'mic-off';
+        hydrateIcons(btnVoice);
+      }
+      showVoicePill(listening ? `🎙 ${statusText}` : statusText, listening ? 3200 : 2200);
+    },
+    onCommand: (cmd: ParsedVoiceCommand) => {
+      const snap = gameState.getSnapshot();
+      const inMatch = Boolean(currentRoomId && snap && snap.phase !== 'lobby');
+      if (!inMatch) return;
+      const humanControlling = Boolean(gameState.getControlledPlayerId()) && !isSpectator;
+
+      if (humanControlling) {
+        input.injectVoiceCommand({
+          moveX: cmd.moveX,
+          moveZ: cmd.moveZ,
+          stopMove: cmd.stopMove,
+          sprint: cmd.sprint,
+          action: cmd.action,
+        });
+        showVoicePill(`🎙 「${cmd.raw}」→ ${cmd.summary}`);
+      } else {
+        const targetId = agentMonitor.getActiveCoachTargetId();
+        if (!targetId) {
+          showVoicePill(`🎙 「${cmd.raw}」：当前无可指挥的 Agent`);
+          return;
+        }
+        const imm =
+          cmd.action && cmd.action !== 'switch'
+            ? (cmd.action as Exclude<ActionKind, 'none' | 'switch'>)
+            : undefined;
+        network.updateAgentStrategy(targetId, {
+          style: cmd.style,
+          immediateAction: imm,
+          directive: `语音教练：${cmd.raw}`,
+        });
+        showVoicePill(`🎙 主教练指挥 ${targetId}：「${cmd.raw}」(${cmd.summary})`);
+      }
+    },
+    onRawDirective: (text: string) => {
+      const targetId = agentMonitor.getActiveCoachTargetId();
+      if (targetId && (isSpectator || delegatedPlayerId)) {
+        network.updateAgentStrategy(targetId, { directive: `语音教练：${text}` });
+        showVoicePill(`🎙 语音喊话 ${targetId}：「${text}」`);
+      }
+    },
+  });
+
+  btnVoice.onclick = () => {
+    audio.unlock();
+    voiceEngine.toggle();
+  };
+
+  // 暴露调试/自动化注入钩子（便于测试与未来插件接入本地 ASR）
+  (window as unknown as { __kickstormVoice?: VoiceCommandEngine }).__kickstormVoice = voiceEngine;
+
   // HUD 抽屉、指南与暂停
   byId<HTMLButtonElement>('btn-toggle-monitor').onclick = () => agentMonitor.toggle();
   byId<HTMLButtonElement>('btn-close-drawer').onclick = () => agentMonitor.setOpen(false);
@@ -1133,6 +1217,13 @@ function bootstrap(): void {
     }
 
     if (!inMatch) return;
+
+    if (ev.key === 'v' || ev.key === 'V') {
+      ev.preventDefault();
+      audio.unlock();
+      voiceEngine.toggle();
+      return;
+    }
 
     if (ev.key === '?' || ev.key === 'h' || ev.key === 'H') {
       ev.preventDefault();

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ServerMessage } from '@lan-soccer/shared/protocol';
 import { getLocalLanAddresses } from '../src/lanDiscovery';
 import { startSoccerServer } from '../src/index';
+import { parseVoiceCommand } from '../../client/src/voice';
 
 function waitForMessage(
   ws: WebSocket,
@@ -47,6 +48,22 @@ describe('LAN Discovery, MCP Server, Skill & Anti-Cheat Human-Agent Parity', () 
     for (const ip of ips) {
       expect(ip.startsWith('169.254.')).toBe(false);
     }
+  });
+
+  test('parseVoiceCommand parses Chinese/English actions, movement directions, and coach tactics', () => {
+    const shootCmd = parseVoiceCommand('快冲刺往右射门', 1);
+    expect(shootCmd?.action).toBe('shoot');
+    expect(shootCmd?.sprint).toBe(true);
+    expect(shootCmd?.moveX).toBe(1);
+
+    const coachCmd = parseVoiceCommand('全军压上，准备放超级射门', 1);
+    expect(coachCmd?.style).toBe('attack');
+    expect(coachCmd?.action).toBe('super_shot');
+
+    const forwardBlue = parseVoiceCommand('往前推进', -1);
+    expect(forwardBlue?.moveX).toBe(-1);
+
+    expect(parseVoiceCommand('今天天气不错', 1)).toBeNull();
   });
 
   test('MCP Streamable HTTP: setup_agent_match 2v2 full-slot naming, GK symmetry guard, send_action feedback & strategy', async () => {

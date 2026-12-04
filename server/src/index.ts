@@ -414,7 +414,7 @@ export function startSoccerServer(options?: {
 if (import.meta.main) {
   const running = startSoccerServer();
   const ips = getLocalLanAddresses();
-  console.log(`\n⚽ LAN Soccer 3D Server 已启动（端口 ${running.port}）`);
+  console.log(`\n⚽ KickStorm · 绿茵风暴 3D Server 已启动（端口 ${running.port}）`);
   console.log(`   - 本机 WebSocket: ws://127.0.0.1:${running.port}/ws`);
   console.log(`   - 本机 MCP 服务: http://127.0.0.1:${running.port}/mcp`);
   console.log(`   - Agent Skill 文档: http://127.0.0.1:${running.port}/skill/SKILL.md`);

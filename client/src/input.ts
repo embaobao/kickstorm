@@ -32,6 +32,14 @@ export class InputController {
   private touchSprint = false;
   private prevPadButtons: boolean[] = [];
 
+  // 语音控制注入状态（与键盘/触控走同一 60Hz 权威物理通路，自动衰减防卡键）
+  private voiceMoveX = 0;
+  private voiceMoveZ = 0;
+  private voiceMoveTimer = 0;
+  private voiceSprintTimer = 0;
+  private voiceChargeTimer = 0;
+  private voicePendingShoot = false;
+
   private onPauseCallback: (() => void) | null = null;
   private onAnyInteract: (() => void) | null = null;
 
@@ -46,12 +54,67 @@ export class InputController {
     // 始终保持监听，在菜单打字时通过 activeElement 自动过滤
   }
 
+  /** 注入语音动作或持续方向移动（走与人类键盘完全一致的蓄力与物理通道）。 */
+  injectVoiceCommand(opts: {
+    moveX?: number;
+    moveZ?: number;
+    holdSec?: number;
+    stopMove?: boolean;
+    sprint?: boolean;
+    action?: PlayerAction;
+  }): void {
+    this.onAnyInteract?.();
+    if (opts.stopMove) {
+      this.voiceMoveX = 0;
+      this.voiceMoveZ = 0;
+      this.voiceMoveTimer = 0;
+    } else if (opts.moveX !== undefined || opts.moveZ !== undefined) {
+      this.voiceMoveX = opts.moveX ?? 0;
+      this.voiceMoveZ = opts.moveZ ?? 0;
+      this.voiceMoveTimer = Math.max(0.4, opts.holdSec ?? 1.4);
+    }
+    if (opts.sprint) {
+      this.voiceSprintTimer = 0.85;
+    }
+    if (opts.action && opts.action !== 'none') {
+      if (opts.action === 'shoot') {
+        // 模拟真实按住 0.32s 蓄力后松手射门，既灵敏又严格遵守服务端蓄力校验
+        this.voiceChargeTimer = 0.32;
+        this.voicePendingShoot = true;
+        this.chargeElapsed = 0;
+      } else {
+        this.pendingAction = opts.action;
+      }
+    }
+  }
+
   sample(dt: number): SampledInput {
     this.pollGamepad();
 
+    // 更新语音脉冲计时器
+    if (this.voiceMoveTimer > 0) {
+      this.voiceMoveTimer = Math.max(0, this.voiceMoveTimer - dt);
+      if (this.voiceMoveTimer === 0) {
+        this.voiceMoveX = 0;
+        this.voiceMoveZ = 0;
+      }
+    }
+    if (this.voiceSprintTimer > 0) {
+      this.voiceSprintTimer = Math.max(0, this.voiceSprintTimer - dt);
+    }
+    let voiceCharging = false;
+    if (this.voiceChargeTimer > 0) {
+      voiceCharging = true;
+      this.voiceChargeTimer = Math.max(0, this.voiceChargeTimer - dt);
+      if (this.voiceChargeTimer === 0 && this.voicePendingShoot) {
+        this.voicePendingShoot = false;
+        this.releaseShoot();
+      }
+    }
+
     // 1. 合并键盘 + 触控 + 手柄方向输入
-    let rawX = this.touchMoveX;
-    let rawZ = this.touchMoveZ;
+    let rawX = this.touchMoveX + this.voiceMoveX;
+    let rawZ = this.touchMoveZ + this.voiceMoveZ;
     if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) rawX -= 1;
     if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) rawX += 1;
     if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) rawZ -= 1;
@@ -70,10 +133,12 @@ export class InputController {
       this.keysDown.has('ShiftLeft') ||
       this.keysDown.has('ShiftRight') ||
       this.touchSprint ||
+      this.voiceSprintTimer > 0 ||
       Boolean(pad?.buttons[7]?.pressed || pad?.buttons[5]?.pressed);
 
     // 2. 射门蓄力更新
-    const isCharging = this.shootHeldKey || this.shootHeldTouch || this.shootHeldPad;
+    const isCharging =
+      this.shootHeldKey || this.shootHeldTouch || this.shootHeldPad || voiceCharging;
     if (isCharging) {
       this.chargeElapsed = Math.min(
         GAME_CONFIG.actions.shotMaxChargeSec,

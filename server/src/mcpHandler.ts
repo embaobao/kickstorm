@@ -32,7 +32,7 @@ const MCP_TOOLS = [
   {
     name: 'setup_agent_match',
     description:
-      '代理帮人类一键开一局 1v1 或 2v2 足球赛：自动建房、按名单编排全部 Agent（含 2v2 4 个前锋或门将）、给角色起自定义名字、立即开赛，并返回人类可直接打开的浏览器分享链接（inviteUrls / watchUrls）。',
+      '代理帮人类一键开一局 1v1 或 2v2 足球赛：自动建房、按名单编排全部非门将前锋 Agent（1v1 共 2 名 / 2v2 共 4 名）、给含门将在内的全员自定义起名、立即开赛，并返回人类可直接打开的浏览器分享链接（inviteUrls / watchUrls）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -326,7 +326,7 @@ export class SoccerMcpHandler {
       const origin = new URL(req.url).origin;
       return Response.json(
         {
-          name: 'lan-soccer-3d-mcp',
+          name: 'kickstorm-mcp',
           protocolVersion: PROTOCOL_VERSION,
           transport: 'streamable-http',
           endpoint: `${origin}/mcp`,
@@ -436,11 +436,11 @@ export class SoccerMcpHandler {
               resources: { listChanged: false },
             },
             serverInfo: {
-              name: 'lan-soccer-3d',
+              name: 'kickstorm',
               version: '1.0.0',
             },
             instructions:
-              'LAN Soccer 3D MCP Server: call list_rooms or create_arena, then join_match with your custom name, then play_autonomous_steps or send_action (always include a brief thought so spectators see your actions live).',
+              'KickStorm (绿茵风暴 3D) MCP Server: call setup_agent_match to proxy-start a match, or list_rooms/create_arena -> join_match (outfield slots only, fair 30Hz perception) -> send_action/set_agent_strategy (always include a brief thought so spectators see your live actions).',
           },
         };
 

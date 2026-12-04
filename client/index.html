@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <title>Pitch Pulse 3D · 局域网 3D 竞技足球 &amp; Agent 竞技场</title>
+    <title>KickStorm · 绿茵风暴 3D — 局域网卡通足球 · 语音 &amp; Agent 竞技场</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -19,8 +19,8 @@
         <div class="brand-lockup">
           <div class="brand-mark"><span data-icon="trophy" data-size="18"></span></div>
           <div class="brand-copy">
-            <span class="brand-name">PITCH PULSE 3D</span>
-            <span class="brand-sub">绿茵脉冲 · 局域网 &amp; Agent 竞技场</span>
+            <span class="brand-name">KICKSTORM</span>
+            <span class="brand-sub">绿茵风暴 3D · 局域网 · 语音 &amp; Agent 竞技场</span>
           </div>
         </div>
 
@@ -63,11 +63,11 @@
             <div class="hero-head">
               <div class="hero-kicker">
                 <span data-icon="radio" data-size="13"></span>
-                <span>60Hz 权威物理 · 公平对抗</span>
+                <span>KICKSTORM · 60Hz 权威物理 · 语音 &amp; Agent 竞技</span>
               </div>
-              <h1 class="hero-title">绿茵脉冲 3D</h1>
+              <h1 class="hero-title">绿茵风暴 3D</h1>
               <p class="hero-desc">
-                支持局域网好友同屏 1v1 / 2v2、委派 AI 代理参战实时改战术，以及外部 Agent 通过 MCP / Skill 公平同场竞技。
+                支持局域网好友 1v1 / 2v2 同场竞技、实时语音操控与主教练喊话指挥，以及外部 AI Agent 通过 MCP / Skill 公平对战。
               </p>
             </div>
 
@@ -249,6 +249,7 @@
               <div class="guide-card">
                 <div class="guide-card-head"><span data-icon="users" data-size="16"></span> 联机与代理开局</div>
                 <ul class="guide-tips">
+                  <li><strong>语音直接控制（按 <kbd>V</kbd>）</strong>：人玩喊「射门/传球/铲球/冲刺/大招/往左/往右」即刻动作；代理模式喊「猛攻/传控/稳守」实时切换战术。</li>
                   <li><strong>同 Wi-Fi 联机</strong>：点击左下角「复制链接」发给局域网好友，对方打开直达大厅或指定房间。</li>
                   <li><strong>人机混编 2v2</strong>：等待室内可给任意槽位行内起名，并为任意非门将空位接入独立战术 Agent。</li>
                   <li><strong>让外部 Agent 帮你开局</strong>：把 <code>/skill/SKILL.md</code> 与 <code>/mcp</code> 发给你的 AI，它会自动先询问你的玩法再开局发链接。</li>
@@ -571,6 +572,10 @@
       <!-- 右上角紧凑工具条 -->
       <div class="hud-toolbar">
         <span id="hud-ping" class="hud-chip">-- ms</span>
+        <button id="btn-voice" class="hud-btn" title="开启 / 关闭语音操控与喊话指挥 (V)">
+          <span data-icon="mic" data-size="15"></span>
+          <span id="btn-voice-label">语音</span>
+        </button>
         <button id="btn-hud-share" class="hud-btn" title="分享房间链接">
           <span data-icon="share" data-size="15"></span>
         </button>
@@ -593,6 +598,7 @@
       <!-- 中央开球/进球/点球提示横幅 -->
       <div id="center-banner" class="center-banner hidden"></div>
       <div id="penalty-bar" class="penalty-bar hidden"></div>
+      <div id="voice-pill" class="voice-pill hidden"></div>
 
       <!-- 右侧 Agent 实时行为监视与策略指挥抽屉 -->
       <aside id="agent-drawer" class="agent-drawer hidden">
@@ -693,6 +699,7 @@
                 <div class="key-row"><span><kbd>L</kbd> / <kbd>F</kbd></span><span>滑铲抢断</span></div>
                 <div class="key-row"><span><kbd>Q</kbd> / <kbd>U</kbd></span><span>火焰超级射门</span></div>
                 <div class="key-row"><span><kbd>Tab</kbd> / <kbd>C</kbd></span><span>2v2 切换队友</span></div>
+                <div class="key-row"><span><kbd>V</kbd></span><span>语音直操（射门/传球/铲球/冲刺/往左往右）</span></div>
               </div>
             </div>
             <div class="guide-card">
@@ -701,6 +708,7 @@
                 <div class="key-row"><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd></span><span>猛攻/均衡/传控/逼抢/防守</span></div>
                 <div class="key-row"><span><kbd>Space</kbd> / <kbd>E</kbd></span><span>催促射门 / 催促传球</span></div>
                 <div class="key-row"><span><kbd>F</kbd> / <kbd>Q</kbd></span><span>催促铲球 / 释放大招</span></div>
+                <div class="key-row"><span><kbd>V</kbd></span><span>语音喊话切换战术或下达教练指令</span></div>
                 <div class="key-row"><span><kbd>M</kbd></span><span>展开右侧实时行为流</span></div>
               </div>
             </div>

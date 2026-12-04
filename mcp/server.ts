@@ -8,8 +8,15 @@
  *   LAN_SOCCER_URL=http://127.0.0.1:3001 bun run mcp
  */
 
-const baseUrl = (process.env.LAN_SOCCER_URL || 'http://127.0.0.1:3001').replace(/\/+$/, '');
-const mcpEndpoint = `${baseUrl}/mcp`;
+const rawEndpoint =
+  process.env.KICKSTORM_MCP_URL ||
+  process.env.LAN_SOCCER_MCP_URL ||
+  process.env.KICKSTORM_URL ||
+  process.env.LAN_SOCCER_URL ||
+  'http://127.0.0.1:3001';
+const mcpEndpoint = rawEndpoint.endsWith('/mcp')
+  ? rawEndpoint
+  : `${rawEndpoint.replace(/\/+$/, '')}/mcp`;
 let sessionId = '';
 
 async function forwardLine(line: string): Promise<void> {
@@ -30,6 +37,10 @@ async function forwardLine(line: string): Promise<void> {
     });
     const newSid = res.headers.get('mcp-session-id');
     if (newSid) sessionId = newSid;
+    if (res.status === 404 && sessionId) {
+      // 服务端重启导致会话过期时清掉旧 ID，便于上层客户端重新 initialize
+      sessionId = '';
+    }
 
     if (res.status === 202 || res.status === 204) return;
     const body = await res.text();

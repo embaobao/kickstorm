@@ -18,7 +18,7 @@ const clientProc = Bun.spawn(['bun', 'run', '--cwd', 'client', 'dev', '--', '--h
 
 const ips = getLocalLanAddresses();
 console.log('===============================================');
-console.log('⚽ 局域网 3D 足球开发模式启动中...');
+console.log('⚽ KickStorm · 绿茵风暴 3D 开发模式启动中...');
 for (const ip of ips) {
   console.log(`   前端大厅地址: http://${ip}:5173`);
   console.log(`   后端 WebSocket: ws://${ip}:3001/ws`);

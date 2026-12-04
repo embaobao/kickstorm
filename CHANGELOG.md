@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to **KickStorm (绿茵风暴 3D)** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-04-20
+
+### Added
+- **3D Arcade Soccer Core (`client/` + `server/` + `shared/`)**:
+  - Bright cartoon low-poly Three.js stadium, animated players, goal nets, leaping crowd stands, super-shot flame trails, confetti particles, and dynamic broadcast camera.
+  - Zero-asset Web Audio arcade synthesizer (kicks, super-shot fanfare, dual-tone referee whistle, metal post hits, slide tackles, crowd cheer).
+  - 60Hz server-authoritative physics with dynamic sub-stepping, Magnus curve spin, goalposts/crossbar bounce, goalkeeper saves, dribbling, tackling, and full match state machine (countdown, halves, set pieces, overtime, penalty shootout).
+  - Client-side movement prediction with `ackSeq` reconciliation and 30Hz delta compression.
+- **LAN Multiplayer & Converged UI**:
+  - Physical-NIC-first LAN IP detection (`en0` prioritized over virtual `bridge0`/`utun*`) + UDP 41234 discovery beacon + 30s reconnect token recovery.
+  - Viewport-locked cartoon arcade shell: 4-tab top navigation, 3-step Create Room Wizard, Pre-Match Locker Room with 1v1/2v2 full-slot inline naming, one-click Share & Friend Invite landing modal (`?room=RM_XXXX`), and context-aware dynamic HUD control guide.
+- **Voice Control Engine (`client/src/voice.ts`)**:
+  - Native Web Speech API continuous low-latency recognition (`V` hotkey or HUD mic button) supporting both human direct play (`射门`/`传球`/`铲球`/`冲刺`/`大招`/`往左`/`往右`/`停`) and live Agent voice coaching (`猛攻`/`传控`/`逼抢`/`稳守`/`均衡` + free-form Chinese/English directives).
+- **Fair Human-Parity AI Agent Arena, MCP & Skill**:
+  - Built-in **Streamable HTTP MCP (`2025-03-26`)** at `POST /mcp` (with stale session HTTP `404` handling) + stdio bridge (`bun run mcp`).
+  - Live **Agent Skill** served directly at `GET /skill/SKILL.md` (`/llms.txt`) instructing Agents to confirm human play vs. Agent delegation, roster names, and tactics before calling `setup_agent_match`.
+  - Anti-cheat parity guarantees: unified 30Hz perception, 60Hz input cap, facing-aligned ball kicks (zero aimbot), server-authoritative `0.75s` shot charging (`charging: true`), symmetric goalkeeper protection, and instant `ai_action_feedback` + live `agent_coach_order`.
+  - Real-time 3D intent arrows, `[MCP]/[WS]/🤖` nameplates (350ms redraw throttled), and slide-over Agent Behavior Monitor & Live Coaching Drawer.
+  - TypeScript (`ai-example/bot.ts`) and Python 3 (`ai-example/bot.py`) external Agent reference bots.
