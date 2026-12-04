@@ -123,7 +123,12 @@ export function startSoccerServer(options?: {
       if (fs.existsSync(distDir)) {
         const relPath = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
         const fullPath = path.resolve(distDir, relPath);
-        if (fullPath.startsWith(distDir) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+        const distPrefix = distDir.endsWith(path.sep) ? distDir : `${distDir}${path.sep}`;
+        if (
+          (fullPath === distDir || fullPath.startsWith(distPrefix)) &&
+          fs.existsSync(fullPath) &&
+          fs.statSync(fullPath).isFile()
+        ) {
           return new Response(Bun.file(fullPath));
         }
         const indexHtml = path.join(distDir, 'index.html');
@@ -143,6 +148,7 @@ export function startSoccerServer(options?: {
       );
     },
     websocket: {
+      maxPayloadLength: 16 * 1024,
       open(ws) {
         const clientId = ws.data.clientId;
         roomManager.registerClient({

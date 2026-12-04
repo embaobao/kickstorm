@@ -10,18 +10,29 @@ export interface LanServerBeacon {
   timestamp: number;
 }
 
-/** 获取本机所有非回环 IPv4 局域网地址。 */
+/** 获取本机所有非回环 IPv4 局域网地址（过滤 169.254 链路本地地址，优先私有网段）。 */
 export function getLocalLanAddresses(): string[] {
   const nets = os.networkInterfaces();
   const addresses: string[] = [];
   for (const list of Object.values(nets)) {
     if (!list) continue;
     for (const info of list) {
-      if (info.family === 'IPv4' && !info.internal) {
+      if (
+        info.family === 'IPv4' &&
+        !info.internal &&
+        !info.address.startsWith('169.254.')
+      ) {
         addresses.push(info.address);
       }
     }
   }
+  const rank = (ip: string): number => {
+    if (ip.startsWith('192.168.')) return 0;
+    if (ip.startsWith('10.')) return 1;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return 2;
+    return 3;
+  };
+  addresses.sort((a, b) => rank(a) - rank(b));
   return addresses.length > 0 ? addresses : ['127.0.0.1'];
 }
 

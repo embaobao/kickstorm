@@ -485,15 +485,39 @@ export class RoomManager {
   }
 
   private handleHumanInput(clientId: string, input: PlayerInputPayload): void {
+    if (!input || typeof input !== 'object') return;
     const room = this.getRoomForClient(clientId);
     if (!room) return;
     const human = room.humans.get(clientId);
     if (!human) return;
 
-    human.lastAckSeq = Math.max(human.lastAckSeq, input.seq);
+    const seq = typeof input.seq === 'number' && Number.isFinite(input.seq) ? input.seq : 0;
+    const safeInput: PlayerInputPayload = {
+      seq,
+      moveX: typeof input.moveX === 'number' && Number.isFinite(input.moveX) ? input.moveX : 0,
+      moveZ: typeof input.moveZ === 'number' && Number.isFinite(input.moveZ) ? input.moveZ : 0,
+      sprint: input.sprint === true,
+      chargeRatio:
+        typeof input.chargeRatio === 'number' && Number.isFinite(input.chargeRatio)
+          ? Math.max(0, Math.min(1, input.chargeRatio))
+          : 0,
+      action:
+        input.action === 'shoot' ||
+        input.action === 'pass' ||
+        input.action === 'tackle' ||
+        input.action === 'sprint' ||
+        input.action === 'super_shot' ||
+        input.action === 'switch'
+          ? input.action
+          : 'none',
+      aimX: typeof input.aimX === 'number' && Number.isFinite(input.aimX) ? input.aimX : undefined,
+      aimZ: typeof input.aimZ === 'number' && Number.isFinite(input.aimZ) ? input.aimZ : undefined,
+    };
+
+    human.lastAckSeq = Math.max(human.lastAckSeq, safeInput.seq);
 
     // 切换控制队友（2v2 且本队有未被人占用的队友时）
-    if (input.action === 'switch') {
+    if (safeInput.action === 'switch') {
       const now = Date.now();
       if (now - human.lastSwitchMs >= GAME_CONFIG.player.switchCooldownSec * 1000) {
         const nextTarget = pickSwitchTarget(
@@ -521,7 +545,7 @@ export class RoomManager {
       return;
     }
 
-    submitPlayerInput(room.match, human.controlledPlayerId, input);
+    submitPlayerInput(room.match, human.controlledPlayerId, safeInput);
   }
 
   private handleAiJoin(sink: ClientSink, msg: AiJoinMessage): void {
@@ -555,6 +579,14 @@ export class RoomManager {
       sink.send({ type: 'error', code: 'SLOT_OCCUPIED_BY_HUMAN', message: `槽位 ${playerId} 已被人类玩家占用` });
       return;
     }
+    if ([...room.humans.values()].some((h) => h.controlledPlayerId === playerId)) {
+      sink.send({
+        type: 'error',
+        code: 'SLOT_RESERVED_BY_HUMAN',
+        message: `槽位 ${playerId} 正处于断线重连保护期`,
+      });
+      return;
+    }
     if (targetPlayer.controller === 'external_ai' && targetPlayer.ownerId !== sink.id) {
       sink.send({ type: 'error', code: 'SLOT_OCCUPIED_BY_AI', message: `槽位 ${playerId} 已被其他外部 AI 占用` });
       return;
@@ -567,7 +599,8 @@ export class RoomManager {
       this.clients.set(sink.id, sink);
     }
 
-    const aiName = (msg.name?.trim() || `AI-${msg.team.toUpperCase()}${msg.slot}`).slice(0, 18);
+    const rawAiName = typeof msg.name === 'string' ? msg.name.trim() : '';
+    const aiName = (rawAiName || `AI-${msg.team.toUpperCase()}${msg.slot}`).slice(0, 18);
     room.externalAis.set(sink.id, {
       clientId: sink.id,
       name: aiName,
@@ -629,7 +662,9 @@ export class RoomManager {
     nickname: string,
     preferredTeam?: TeamId,
   ): HumanMember | null {
-    const cleanName = nickname.trim().slice(0, 16) || `玩家${room.humans.size + 1}`;
+    const cleanName =
+      (typeof nickname === 'string' ? nickname.trim() : '').slice(0, 16) ||
+      `玩家${room.humans.size + 1}`;
     const redCount = [...room.humans.values()].filter((h) => h.team === 'red').length;
     const blueCount = [...room.humans.values()].filter((h) => h.team === 'blue').length;
 
@@ -640,9 +675,14 @@ export class RoomManager {
       chosenTeam = redCount <= blueCount ? 'red' : 'blue';
     }
 
+    const reservedIds = new Set([...room.humans.values()].map((h) => h.controlledPlayerId));
     const findOpenSlot = (team: TeamId) =>
       room.match.players.find(
-        (p) => p.team === team && p.role !== 'goalkeeper' && p.controller !== 'human',
+        (p) =>
+          p.team === team &&
+          p.role !== 'goalkeeper' &&
+          p.controller !== 'human' &&
+          !reservedIds.has(p.id),
       );
 
     let slotPlayer = findOpenSlot(chosenTeam);

@@ -131,8 +131,8 @@ async function main(): Promise<void> {
 
   function handleObservation(socket: WebSocket, obs: AiObservation): void {
     const now = Date.now();
-    // 遵守服务端 30Hz 上限，留一点安全余量
-    if (now - lastActionMs < 35) return;
+    // 遵守服务端 30Hz 上限，留足网络抖动余量（25Hz）
+    if (now - lastActionMs < 40) return;
     lastActionMs = now;
 
     const action = computeAiDecision(obs);

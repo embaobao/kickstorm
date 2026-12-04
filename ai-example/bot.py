@@ -299,7 +299,7 @@ def main() -> None:
                 print(f"[PyAI] 服务端错误 [{msg.get('code')}]: {msg.get('message')}")
             elif mtype == "ai_observation":
                 now = time.monotonic()
-                if now - last_send < 0.036:
+                if now - last_send < 0.042:
                     continue
                 last_send = now
                 action = compute_decision(msg)
