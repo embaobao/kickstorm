@@ -4,7 +4,17 @@ All notable changes to **KickStorm (绿茵风暴 3D)** are documented in this fi
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - 2026-04-20
+## [Unreleased]
+
+### Added
+- **Documentation**: `docs/agent-integration.md` (three integration paths, slot model, `setup_agent_match`, `send_action` outcomes, parity rules, error codes), `docs/room-management.md` (creation paths, team balancing, controller handover, spectators, start conditions, reconnect & recycling, REST quick reference), and `docs/STATUS.md` (module status, milestones, known limits, next steps). README gains a documentation index and links to the new pages.
+- **Tests**: `server/tests/charge-parity.test.ts` pins the anti-cheat charge rule: full power only after `shotMaxChargeSec` of held charge (frame 66 at 60Hz), and an uncharged one-frame shot is clamped well below full speed.
+
+### Fixed
+- Full-charge time was documented and described to Agents as `0.75s`; the server actually charges over `1.1s` (`GAME_CONFIG.actions.shotMaxChargeSec`, measured at frame 66 @ 60Hz). Corrected in README, Skill, MCP `send_action` tool description, in-game guide, `AGENTS.md`, and the new docs.
+- The in-game fair-play guide stated a `0.4s` cooldown for the 2v2 switch; the real value is `0.25s` (`GAME_CONFIG.player.switchCooldownSec`).
+
+## [1.0.0] - 2026-12-04
 
 ### Added
 - **3D Arcade Soccer Core (`client/` + `server/` + `shared/`)**:

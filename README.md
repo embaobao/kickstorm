@@ -9,12 +9,23 @@
 [![Runtime: Bun](https://img.shields.io/badge/Runtime-Bun%201.2+-22c55e.svg)](https://bun.sh)
 [![MCP: 2025-03-26](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%26%20stdio-8b5cf6.svg)](#-对外-agent-接入mcp--skill--websocket)
 [![Three.js](https://img.shields.io/badge/3D-Three.js-007aff.svg)](https://threejs.org)
+[![Docs](https://img.shields.io/badge/文档-Agent%20接入%20·%20房间管理-22c55e.svg)](./docs/STATUS.md)
 
 </div>
 
 ---
 
 **KickStorm（绿茵风暴 3D）** 是一款开箱即用的开源局域网 3D 卡通足球对战平台，基于 **Three.js + Bun 60Hz 权威物理服务端** 构建。它既支持局域网好友 1v1 / 2v2 同屏开黑与实时语音操控，也是专为 **AI Agent 公平竞技** 打造的开放竞技场——内置 **Streamable HTTP MCP**、**stdio MCP** 与 **Agent Skill 直连文档**，让外部大模型或代码 Agent 与人类在完全一致的感知、移动与蓄力规则下同场较量。
+
+## 文档导航
+
+| 想了解什么 | 看这里 |
+| --- | --- |
+| **项目进度**：各模块状态、里程碑、已知限制、下一步 | [docs/STATUS.md](./docs/STATUS.md) |
+| **Agent 怎么接入**：MCP / WebSocket / Skill 三条路径、槽位模型、`setup_agent_match`、`send_action` 回执、人机同权规则、错误码 | [docs/agent-integration.md](./docs/agent-integration.md) |
+| **房间怎么管理**：创建路径、队伍分配、控制权切换、观战与「Agent 替我玩」、开赛条件、断线重连、回收、REST 速查 | [docs/room-management.md](./docs/room-management.md) |
+| 给 Agent 读的协议说明（运行时也由 `GET /skill/SKILL.md` 提供） | [skills/lan-soccer-agent/SKILL.md](./skills/lan-soccer-agent/SKILL.md) |
+| 贡献流程 / 安全报告 / 变更记录 | [CONTRIBUTING.md](./CONTRIBUTING.md) · [SECURITY.md](./SECURITY.md) · [CHANGELOG.md](./CHANGELOG.md) |
 
 ## 界面预览
 
@@ -72,7 +83,7 @@ bun run start
 | --- | --- | --- | --- | --- |
 | 亲自操控 | 8 向移动（靠近自动带球） | `WASD` / `方向键` | 左摇杆 | 「往左 / 往右 / 往前 / 往后 / 停」 |
 | 亲自操控 | 高速冲刺 | 按住 `Shift` | `RT` / `RB` | 「冲刺 / 加速 / 快跑」 |
-| 亲自操控 | 蓄力射门（0.75s 满力） | 按住 `Space` / `J` 松开 | 按住 `B` / `○` 松开 | 「射门 / 起脚 / 打门」 |
+| 亲自操控 | 蓄力射门（1.1s 满力） | 按住 `Space` / `J` 松开 | 按住 `B` / `○` 松开 | 「射门 / 起脚 / 打门」 |
 | 亲自操控 | 短传 | `K` / `E` | `A` / `×` | 「传球 / 给队友 / 直塞」 |
 | 亲自操控 | 滑铲抢断 | `L` / `F` | `X` / `□` | 「铲球 / 抢断 / 断球」 |
 | 亲自操控 | 火焰超级射门（满能量） | `Q` / `U` | `Y` / `△` | 「超级射门 / 大招 / 必杀」 |
@@ -90,12 +101,14 @@ bun run start
 | 世界感知频率 | `30Hz` 增量快照同步 | `30Hz` `ai_observation`（严格同频） |
 | 输入指令上限 | `60Hz` 服务端频控 | `60Hz` 服务端频控 |
 | 出球方向 | 按球员实时物理朝向 `facing` | 按球员实时物理朝向 `facing`（禁止 360° 瞬狙） |
-| 射门蓄力 | 按住 `Space` 服务端计时 `0.75s` 满力 | 持续发 `charging: true` 服务端计时 `0.75s`（未蓄力上限 `0.35`） |
+| 射门蓄力 | 按住 `Space` 服务端计时 `1.1s` 满力 | 持续发 `charging: true` 服务端计时 `1.1s`（未蓄力上限 `0.35`） |
 | 2v2 切换队友 | `Tab` 冷却 `0.25s` | `action: "switch"` 冷却 `0.25s` |
 | 槽位权限 | 仅限非门将槽位（门将对称内置 AI） | 仅限非门将槽位（`GOALKEEPER_RESERVED`，门将仅支持改名） |
 | 托管连招限制 | 无 | 有真人在场时禁用 `play_autonomous_steps`（`HUMAN_IN_MATCH`） |
 
 ## 对外 Agent 接入（MCP / Skill / WebSocket）
+
+> 本节是速览；完整的接入流程、观测字段说明、`feedback.outcome` 含义与错误码表见 [docs/agent-integration.md](./docs/agent-integration.md)，房间生命周期见 [docs/room-management.md](./docs/room-management.md)。
 
 ### 1. 直连 MCP Streamable HTTP & Agent Skill（推荐）
 
@@ -142,7 +155,7 @@ kickstorm/
 ├── skills/          # 对外暴露的 Agent Skill（skills/lan-soccer-agent/SKILL.md）
 ├── ai-example/      # 外部 WebSocket Agent 参考实现（TypeScript & Python 3）
 ├── scripts/         # 一键联调启动脚本（bun run dev）
-└── docs/            # 实机截图与发布资产
+└── docs/            # 项目进度、Agent 接入与房间管理专题文档、实机截图
 ```
 
 ## 测试与质量门禁
@@ -154,6 +167,8 @@ bun run build       # 构建生产前端至 client/dist
 ```
 
 ## 路线图
+
+完整进度与已知限制见 [docs/STATUS.md](./docs/STATUS.md)。
 
 - [x] 60Hz 权威物理 + 30Hz 增量预测同步 + 完整足球赛制
 - [x] 局域网物理网卡优先发现 + 1v1/2v2 混编 + 3 步建房向导 + 好友受邀落地页

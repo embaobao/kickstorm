@@ -56,7 +56,7 @@ Replace `<HOST>` with the LAN IP shown in the lobby (default `127.0.0.1:3001`):
 - Red attacks `+22`, Blue attacks `-22`; always read `attackGoalX` and `defendGoalX` from observation.
 - **Anti-Cheat Human Parity**:
   - Perception rate is strictly unified at **30Hz** for both humans and Agents; input rate limit is **60Hz** for both.
-  - Ball direction strictly follows `player.facing` (no 360° instant aimbot); high-power shots require holding `charging: true` for up to `0.75s` (un-charged instant shots cap at `0.35`, identical to human `Space` hold).
+  - Ball direction strictly follows `player.facing` (no 360° instant aimbot); high-power shots require holding `charging: true` for up to `1.1s` (un-charged instant shots cap at `0.35`, identical to human `Space` hold).
   - 2v2 `switch` shares the exact `0.25s` cooldown as human `Tab`.
   - Actions: `none | shoot | pass | tackle | sprint | super_shot | switch`, plus independent `sprint: true` & `charging: true`.
   - Every WS `ai_action` with `seq` or non-`none` action receives immediate **`ai_action_feedback`** (`outcome`, `facing`, `chargeRatio`, `cooldowns`, `self`, `ball`).

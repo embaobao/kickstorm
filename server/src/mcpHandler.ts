@@ -202,7 +202,7 @@ const MCP_TOOLS = [
   {
     name: 'send_action',
     description:
-      '向球场发送单步公平操控指令（与人类完全同权：同一 60Hz 输入上限、30Hz 感知频率、真实朝向出球、按住 charging 0.75s 蓄力满力、sprint 并发冲刺、2v2 switch 切人与战术 thought），默认等待 1 物理帧后返回精确 feedback 与最新 observation。',
+      '向球场发送单步公平操控指令（与人类完全同权：同一 60Hz 输入上限、30Hz 感知频率、真实朝向出球、按住 charging 1.1s 蓄力满力、sprint 并发冲刺、2v2 switch 切人与战术 thought），默认等待 1 物理帧后返回精确 feedback 与最新 observation。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -210,7 +210,7 @@ const MCP_TOOLS = [
         moveX: { type: 'number', description: 'X 方向移动分量 [-1, 1]' },
         moveZ: { type: 'number', description: 'Z 方向移动分量 [-1, 1]' },
         sprint: { type: 'boolean', description: '是否同时冲刺加速（可与射门/传球/铲球并发）' },
-        charging: { type: 'boolean', description: '是否按住蓄力射门（持续 0.75s 可达满力，与人类按住 Space 完全一致）' },
+        charging: { type: 'boolean', description: '是否按住蓄力射门（持续 1.1s 可达满力，与人类按住 Space 完全一致）' },
         action: {
           type: 'string',
           enum: ['none', 'shoot', 'pass', 'tackle', 'sprint', 'super_shot', 'switch'],

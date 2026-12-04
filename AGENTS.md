@@ -15,7 +15,7 @@ Repository guide for AI coding agents and human contributors working on **KickSt
 
 1. **Human-Agent Anti-Cheat Parity**:
    - Both humans and external Agents perceive world state at `30Hz` (`GAME_CONFIG.network.broadcastHz`) and submit inputs up to `60Hz` (`GAME_CONFIG.network.physicsHz` / `aiMaxCmdHz`).
-   - Ball launch direction ALWAYS follows `player.facing` (no 360° aimbot override); shot power uses server-tracked `chargeHeldSec` (`0.75s` full charge, `0.35` cap for uncharged shots).
+   - Ball launch direction ALWAYS follows `player.facing` (no 360° aimbot override); shot power uses server-tracked `chargeHeldSec` (`1.1s` = `GAME_CONFIG.actions.shotMaxChargeSec` full charge, `0.35` cap for uncharged shots).
    - Both goalkeepers stay on symmetric built-in AI (customizable names allowed, external Agent takeover rejected with `GOALKEEPER_RESERVED`).
    - `play_autonomous_steps` MUST reject rooms with human players (`HUMAN_IN_MATCH`).
 2. **Type Safety & Clean Code**:
