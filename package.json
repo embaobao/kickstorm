@@ -1,6 +1,24 @@
 {
-  "name": "lan-soccer-3d",
+  "name": "kickstorm",
   "version": "1.0.0",
+  "description": "KickStorm (绿茵风暴 3D) — Bright cartoon 3D LAN arcade soccer with 60Hz authoritative physics, voice control, and fair human-parity AI Agent Arena via MCP & Skills.",
+  "license": "MIT",
+  "homepage": "https://github.com/embaobao/kickstorm",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/embaobao/kickstorm.git"
+  },
+  "keywords": [
+    "soccer",
+    "3d-game",
+    "threejs",
+    "multiplayer",
+    "lan-game",
+    "mcp",
+    "ai-agent",
+    "bun",
+    "voice-control"
+  ],
   "private": true,
   "workspaces": [
     "shared",
@@ -9,6 +27,7 @@
   ],
   "scripts": {
     "dev": "bun run scripts/dev.ts",
+    "start": "bun run server/src/index.ts",
     "dev:server": "bun --watch server/src/index.ts",
     "dev:client": "bun run --cwd client dev",
     "build": "bun run --cwd client build",
