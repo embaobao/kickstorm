@@ -66,6 +66,14 @@ describe('LAN Discovery, MCP Server, Skill & Anti-Cheat Human-Agent Parity', () 
       const initRes = await mcpCall(baseHttp, 'initialize', {});
       expect((initRes.result as { protocolVersion: string }).protocolVersion).toBe('2025-03-26');
 
+      // 验证未知/过期 Mcp-Session-Id 返回 404（MCP 2025-03-26 Streamable HTTP 规范）
+      const staleRes = await fetch(`${baseHttp}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'mcp_expired_999' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/list', params: {} }),
+      });
+      expect(staleRes.status).toBe(404);
+
       const toolsRes = await mcpCall(baseHttp, 'tools/list', {}, 2);
       const toolNames = (
         (toolsRes.result as { tools: Array<{ name: string }> }).tools ?? []

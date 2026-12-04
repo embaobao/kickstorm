@@ -19,6 +19,8 @@ interface PlayerRig {
   intentArrow: THREE.Group;
   labelSprite: THREE.Sprite;
   labelText: string;
+  labelCoreKey: string;
+  lastLabelRedrawMs: number;
   stridePhase: number;
   team: TeamId;
   role: PlayerState['role'];
@@ -724,6 +726,8 @@ export class SoccerScene {
       intentArrow,
       labelSprite,
       labelText: `${p.label}|${p.controller}||`,
+      labelCoreKey: `${p.label}|${p.controller}|`,
+      lastLabelRedrawMs: 0,
       stridePhase: 0,
       team: p.team,
       role: p.role,
@@ -761,15 +765,23 @@ export class SoccerScene {
 
     const subLine = formatAgentSubline(p.controller, telemetry);
     const sourceTag = telemetry ? telemetry.source : '';
-    const labelKey = `${p.label}|${p.controller}|${sourceTag}|${subLine}`;
+    const coreKey = `${p.label}|${p.controller}|${sourceTag}`;
+    const labelKey = `${coreKey}|${subLine}`;
     if (rig.labelText !== labelKey) {
-      rig.labelText = labelKey;
-      rig.root.remove(rig.labelSprite);
-      rig.labelSprite.material.map?.dispose();
-      rig.labelSprite.material.dispose();
-      rig.labelSprite = createNameplateSprite(p.label, p.team, p.controller, telemetry, subLine);
-      rig.labelSprite.position.set(0, subLine ? 3.06 : 2.76, 0);
-      rig.root.add(rig.labelSprite);
+      const nowMs = performance.now();
+      const coreChanged = rig.labelCoreKey !== coreKey;
+      // 名字/控制者/来源变更立即重绘；纯动作字幕变更按 350ms 节流，防止高频贴图重建
+      if (coreChanged || nowMs - rig.lastLabelRedrawMs >= 350) {
+        rig.labelText = labelKey;
+        rig.labelCoreKey = coreKey;
+        rig.lastLabelRedrawMs = nowMs;
+        rig.root.remove(rig.labelSprite);
+        rig.labelSprite.material.map?.dispose();
+        rig.labelSprite.material.dispose();
+        rig.labelSprite = createNameplateSprite(p.label, p.team, p.controller, telemetry, subLine);
+        rig.labelSprite.position.set(0, subLine ? 3.06 : 2.76, 0);
+        rig.root.add(rig.labelSprite);
+      }
     }
 
     const speed = Math.hypot(p.vx, p.vz);

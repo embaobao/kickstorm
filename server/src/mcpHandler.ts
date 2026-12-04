@@ -354,15 +354,27 @@ export class SoccerMcpHandler {
     }
 
     let sessionId = req.headers.get('mcp-session-id') ?? '';
-    if (sessionId && !this.sessions.has(sessionId)) {
-      this.sessions.set(sessionId, { id: sessionId, createdAtMs: Date.now(), agentIds: new Set() });
-    }
-
     const origin = new URL(req.url).origin;
     const isBatch = Array.isArray(payload);
     const items: JsonRpcRequest[] = isBatch
       ? (payload as JsonRpcRequest[])
       : [payload as JsonRpcRequest];
+
+    // MCP 2025-03-26 Streamable HTTP 规范：未知/已过期 Mcp-Session-Id（非 initialize）返回 404，提示客户端重新初始化
+    const hasInitialize = items.some((it) => it.method === 'initialize');
+    if (sessionId && !this.sessions.has(sessionId)) {
+      if (!hasInitialize) {
+        return Response.json(
+          {
+            jsonrpc: '2.0',
+            id: items[0]?.id ?? null,
+            error: { code: -32001, message: 'Session expired or unknown; please re-initialize.' },
+          },
+          { status: 404, headers },
+        );
+      }
+      sessionId = '';
+    }
 
     const responses: JsonRpcResponse[] = [];
     for (const item of items) {
