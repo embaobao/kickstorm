@@ -337,7 +337,7 @@ describe('WebSocket Multiplayer, Reconnect & External AI E2E', () => {
         JSON.stringify({
           type: 'create_room',
           nickname: 'StrikerA',
-          config: { name: 'Pitch Pulse Cup', mode: '1v1', durationSec: 90 },
+          config: { name: 'KickStorm Cup', mode: '1v1', durationSec: 90 },
         }),
       );
       const joined = await waitForMessage(humanWs, (m) => m.type === 'room_joined');
