@@ -191,7 +191,7 @@ Agent 断开 ──► 立即 detachExternalAi，槽位交回内置 AI
 | 入口 | 做法 |
 | --- | --- |
 | REST | 每个管理请求带请求头 `Authorization: Bearer <token>` |
-| MCP（Streamable HTTP） | 每个 `POST /mcp` 请求带同样的请求头；该会话才能调用 `admin_*` 工具 |
+| MCP（Streamable HTTP） | 调用 `admin_*` 工具的每个 `POST /mcp` 请求都带同样的请求头；只在 `initialize` 时出示一次不够，会话本身不保存管理员身份 |
 | MCP（stdio 桥接） | 启动前设置环境变量 `KICKSTORM_ADMIN_TOKEN`，桥接会自动加上请求头 |
 | 网页大厅 | 管理员栏粘贴令牌 → 「开启」；令牌只存在当前标签页的 `sessionStorage` |
 

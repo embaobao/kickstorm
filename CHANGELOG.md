@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Full-charge time was documented and described to Agents as `0.75s`; the server actually charges over `1.1s` (`GAME_CONFIG.actions.shotMaxChargeSec`, measured at frame 66 @ 60Hz). Corrected in README, Skill, MCP `send_action` tool description, in-game guide, `AGENTS.md`, and the new docs.
 - The in-game fair-play guide stated a `0.4s` cooldown for the 2v2 switch; the real value is `0.25s` (`GAME_CONFIG.player.switchCooldownSec`).
 - The lobby admin bar kept showing a member chip after that member was removed; it now reloads the expanded room's members after each admin action and on 「刷新」.
+- An MCP session that had shown the admin token once kept admin rights for its whole lifetime, and sessions never expire; `admin_*` tools now check the `Authorization` header on every request, so a leaked `Mcp-Session-Id` alone cannot end matches, remove members or dissolve rooms.
 
 ## [1.0.0] - 2026-12-04
 

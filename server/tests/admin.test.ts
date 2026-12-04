@@ -273,6 +273,34 @@ describe('Super admin room management', () => {
     }
   });
 
+  test('with no token configured the server mints a random one and admin routes stay closed', async () => {
+    // 公开仓库 + 0.0.0.0：未配置令牌时绝不能变成「无鉴权即管理员」
+    const saved = process.env['KICKSTORM_ADMIN_TOKEN'];
+    delete process.env['KICKSTORM_ADMIN_TOKEN'];
+    const srv = startSoccerServer({ port: 0, enableLanBroadcast: false });
+    const base = `http://127.0.0.1:${srv.port}`;
+    try {
+      expect(srv.adminConfigured).toBe(false);
+      expect(srv.adminToken).toMatch(/^[0-9a-f]{32}$/);
+      const { roomId } = await createRoom(base, 'Unconfigured Admin', false);
+      expect((await fetch(`${base}/api/admin/check`)).status).toBe(403);
+      expect((await fetch(`${base}/api/rooms/${roomId}`, { method: 'DELETE' })).status).toBe(403);
+      expect(
+        (await fetch(`${base}/api/rooms/${roomId}/end`, { method: 'POST' })).status,
+      ).toBe(403);
+      // 随机令牌只在启动日志里；带上它才放行
+      const check = await fetch(`${base}/api/admin/check`, {
+        headers: { Authorization: `Bearer ${srv.adminToken}` },
+      });
+      expect(check.status).toBe(200);
+      expect(await listRoomIds(base)).toContain(roomId);
+    } finally {
+      srv.stop();
+      if (saved === undefined) delete process.env['KICKSTORM_ADMIN_TOKEN'];
+      else process.env['KICKSTORM_ADMIN_TOKEN'] = saved;
+    }
+  });
+
   test('MCP admin tools require the admin bearer token and then work', async () => {
     const srv = startTestServer();
     const base = `http://127.0.0.1:${srv.port}`;
@@ -290,6 +318,12 @@ describe('Super admin room management', () => {
       expect(denied.isError).toBe(true);
       expect((denied.structuredContent as { code: string }).code).toBe('ADMIN_REQUIRED');
       expect(await listRoomIds(base)).toContain(roomId);
+
+      // 同一会话里出示过一次令牌，并不会让会话本身获得管理员身份：后续请求仍需带令牌
+      const probe = await toolCall(base, sessionId, 'admin_end_match', { roomId: 'RM_NONE' }, adminHeaders());
+      expect(probe.structuredContent).not.toHaveProperty('code', 'ADMIN_REQUIRED');
+      const sticky = await toolCall(base, sessionId, 'admin_end_match', { roomId });
+      expect((sticky.structuredContent as { code: string }).code).toBe('ADMIN_REQUIRED');
 
       const ended = await toolCall(
         base,

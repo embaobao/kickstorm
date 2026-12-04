@@ -28,8 +28,6 @@ interface McpSession {
   id: string;
   createdAtMs: number;
   agentIds: Set<string>;
-  /** 该会话是否在某个请求里出示过超级管理员令牌；admin_* 工具据此放行 */
-  isAdmin: boolean;
 }
 
 const MCP_TOOLS = [
@@ -424,10 +422,8 @@ export class SoccerMcpHandler {
       sessionId = '';
     }
 
-    // 管理员身份按请求头判定；会话里记一笔，之后没带令牌的请求也沿用（令牌只在建立会话时出示一次即可）
-    const isAdmin =
-      this.admin.isAdminRequest(req) ||
-      (sessionId ? (this.sessions.get(sessionId)?.isAdmin ?? false) : false);
+    // 管理员身份只看本次请求头：会话 ID 一旦泄露，不能凭它继续调用 admin_* 工具
+    const isAdmin = this.admin.isAdminRequest(req);
 
     const responses: JsonRpcResponse[] = [];
     for (const item of items) {
@@ -437,7 +433,6 @@ export class SoccerMcpHandler {
           id: sessionId,
           createdAtMs: Date.now(),
           agentIds: new Set(),
-          isAdmin,
         });
       }
       const res = await this.dispatchRpc(item, sessionId || null, origin, isAdmin);
