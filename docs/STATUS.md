@@ -1,6 +1,6 @@
 # 项目进度
 
-更新时间：2026-12-04 · 当前版本：[`v1.0.0`](https://github.com/embaobao/kickstorm/releases/tag/v1.0.0) · 仓库：https://github.com/embaobao/kickstorm
+更新时间：2026-12-05 · 当前版本：[`v1.1.0`](https://github.com/embaobao/kickstorm/releases/tag/v1.1.0) · 仓库：https://github.com/embaobao/kickstorm
 
 ## 一、当前状态
 
@@ -21,12 +21,13 @@
 | Agent 实时反馈协议（由 `GAME_CONFIG` 生成） | ✅ 已完成 | `admin.test.ts`：HTTP 文本、MCP 资源、`join_match`、WS `ai_joined` 四处数值与 `GAME_CONFIG` 一致 |
 | 超级管理员（结束比赛 / 移出成员 / 解散房间） | ✅ 已完成 | `admin.test.ts`（令牌拒绝 / 结束 / 移出 / 解散 / MCP）；无头浏览器管理员栏实测，截图 `docs/screenshots/04-admin-bar.png` |
 
-**最近一次全量验证**（本地）：`bun run typecheck` 0 错误 · `bun test` 22/22 通过（4 个文件，含 `server/tests/charge-parity.test.ts` 蓄力反外挂回归与 `server/tests/admin.test.ts`） · `bun run build` 成功。
+**最近一次全量验证**（本地）：`bun run typecheck` 0 错误 · `bun test` 23/23 通过（4 个文件，含 `server/tests/charge-parity.test.ts` 蓄力反外挂回归与 `server/tests/admin.test.ts`） · `bun run build` 成功。
 
 ## 二、里程碑
 
 | 日期 | 内容 |
 | --- | --- |
+| 2026-12-05 | `v1.1.0` 发布：Agent 实时反馈协议、超级管理员角色、深度文档与蓄力回归测试 |
 | 2026-12-04 | Agent 实时反馈协议（由 `GAME_CONFIG` 生成）；超级管理员角色与管理员栏 |
 | 2026-12-04 | `v1.0.0` 发布：GitHub 公开仓库、CI、Release |
 | 2026-12-04 | 品牌升级 KickStorm；浏览器语音控制引擎 |
@@ -52,7 +53,7 @@
 - 语音控制依赖浏览器的 Web Speech API（`SpeechRecognition`），Safari / Firefox 不支持时按钮会提示，不报错；目前识别在云端，尚未接入本地 ASR。
 - 服务端无鉴权，定位是局域网可信环境；不应直接暴露到公网。
 - 单进程、内存态房间；重启后房间与重连令牌丢失。
-- 前端打包为单个 596KB chunk，`build` 有超过 500KB 的提示，未做代码分割。
+- 前端打包为单个 603KB chunk，`build` 有超过 500KB 的提示，未做代码分割。
 - `setup_agent_match` 的 `slotRenames` 在 MCP 工具描述里是数组，REST 层也按数组解析。
 - 管理员令牌未配置时每次启动随机生成，服务重启后大厅里保存的令牌失效，需要重新粘贴。
 - 管理接口只靠 Bearer 令牌，没有账号体系与操作审计日志；定位仍是局域网可信环境。
