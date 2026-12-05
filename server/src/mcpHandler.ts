@@ -491,7 +491,7 @@ export class SoccerMcpHandler {
             },
             serverInfo: {
               name: 'kickstorm',
-              version: '1.0.0',
+              version: '1.1.0',
             },
             instructions:
               'KickStorm (绿茵风暴 3D) MCP Server: call setup_agent_match to proxy-start a match, or list_rooms/create_arena -> join_match (outfield slots only, fair 30Hz perception) -> send_action/set_agent_strategy (always include a brief thought so spectators see your live actions). Before your first send_action, read resource soccer://feedback-protocol: the real-time loop, every ai_action_feedback outcome and what to do next, charge and cooldown numbers.',

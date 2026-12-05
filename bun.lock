@@ -11,7 +11,7 @@
     },
     "client": {
       "name": "@lan-soccer/client",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "dependencies": {
         "@lan-soccer/shared": "workspace:*",
         "lucide": "^1.87.0",
@@ -24,14 +24,14 @@
     },
     "server": {
       "name": "@lan-soccer/server",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "dependencies": {
         "@lan-soccer/shared": "workspace:*",
       },
     },
     "shared": {
       "name": "@lan-soccer/shared",
-      "version": "1.0.0",
+      "version": "1.1.0",
     },
   },
   "packages": {

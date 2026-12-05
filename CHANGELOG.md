@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
 ### Added
 - **Documentation**: `docs/agent-integration.md` (three integration paths, slot model, `setup_agent_match`, `send_action` outcomes, parity rules, error codes), `docs/room-management.md` (creation paths, team balancing, controller handover, spectators, start conditions, reconnect & recycling, REST quick reference), and `docs/STATUS.md` (module status, milestones, known limits, next steps). README gains a documentation index and links to the new pages.
 - **Tests**: `server/tests/charge-parity.test.ts` pins the anti-cheat charge rule: full power only after `shotMaxChargeSec` of held charge (frame 66 at 60Hz), and an uncharged one-frame shot is clamped well below full speed.
@@ -15,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Docs**: Skill gains the feedback-protocol and admin sections; `docs/agent-integration.md` §10–11; `docs/room-management.md` §13 and admin rows in the REST table; README navigation, protocol paragraph and admin section; STATUS and AGENTS updated.
 
 ### Fixed
-- Full-charge time was documented and described to Agents as `0.75s`; the server actually charges over `1.1s` (`GAME_CONFIG.actions.shotMaxChargeSec`, measured at frame 66 @ 60Hz). Corrected in README, Skill, MCP `send_action` tool description, in-game guide, `AGENTS.md`, and the new docs.
+- Full-charge time was documented and described to Agents as `0.75s`; the server actually charges over `1.1s` (`GAME_CONFIG.actions.shotMaxChargeSec`, measured at frame 66 @ 60Hz). Corrected in README, Skill, MCP `send_action` tool description, in-game guide, `AGENTS.md`, the new docs, the `1.0.0` entry below, and the `v1.0.0` GitHub Release notes.
 - The in-game fair-play guide stated a `0.4s` cooldown for the 2v2 switch; the real value is `0.25s` (`GAME_CONFIG.player.switchCooldownSec`).
 - The lobby admin bar kept showing a member chip after that member was removed; it now reloads the expanded room's members after each admin action and on 「刷新」.
 - An MCP session that had shown the admin token once kept admin rights for its whole lifetime, and sessions never expire; `admin_*` tools now check the `Authorization` header on every request, so a leaked `Mcp-Session-Id` alone cannot end matches, remove members or dissolve rooms.
@@ -36,6 +38,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Fair Human-Parity AI Agent Arena, MCP & Skill**:
   - Built-in **Streamable HTTP MCP (`2025-03-26`)** at `POST /mcp` (with stale session HTTP `404` handling) + stdio bridge (`bun run mcp`).
   - Live **Agent Skill** served directly at `GET /skill/SKILL.md` (`/llms.txt`) instructing Agents to confirm human play vs. Agent delegation, roster names, and tactics before calling `setup_agent_match`.
-  - Anti-cheat parity guarantees: unified 30Hz perception, 60Hz input cap, facing-aligned ball kicks (zero aimbot), server-authoritative `0.75s` shot charging (`charging: true`), symmetric goalkeeper protection, and instant `ai_action_feedback` + live `agent_coach_order`.
+  - Anti-cheat parity guarantees: unified 30Hz perception, 60Hz input cap, facing-aligned ball kicks (zero aimbot), server-authoritative `1.1s` shot charging (`charging: true`), symmetric goalkeeper protection, and instant `ai_action_feedback` + live `agent_coach_order`.
   - Real-time 3D intent arrows, `[MCP]/[WS]/🤖` nameplates (350ms redraw throttled), and slide-over Agent Behavior Monitor & Live Coaching Drawer.
   - TypeScript (`ai-example/bot.ts`) and Python 3 (`ai-example/bot.py`) external Agent reference bots.
